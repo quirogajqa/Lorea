@@ -9,8 +9,15 @@ $match = [regex]::Match($source, 'static readonly string\[\] extensions = \("([^
 if (-not $match.Success) { throw 'No se encontró la lista de formatos.' }
 $extensions = $match.Groups[1].Value.Split(' ') | Where-Object { $_.StartsWith('.') }
 $lines = foreach ($extension in $extensions) {
-    'Root: HKCU; Subkey: "Software\Classes\' + $extension + '\OpenWithProgids"; ValueType: none; ValueName: "Piccasa.Image"; Flags: uninsdeletevalue'
-    'Root: HKCU; Subkey: "Software\Piccasa\Capabilities\FileAssociations"; ValueType: string; ValueName: "' + $extension + '"; ValueData: "Piccasa.Image"'
+    $format = $extension.Substring(1).ToUpperInvariant()
+    $progId = 'Lorea.Image.' + $format
+    $class = 'Software\Classes\' + $progId
+    'Root: HKCU; Subkey: "' + $class + '"; ValueType: string; ValueData: "Imagen ' + $format + '"; Flags: uninsdeletekey'
+    'Root: HKCU; Subkey: "' + $class + '\DefaultIcon"; ValueType: string; ValueData: "{app}\Lorea.exe,0"'
+    'Root: HKCU; Subkey: "' + $class + '\shell\open\command"; ValueType: string; ValueData: """{app}\Lorea.exe"" ""%1"""'
+    'Root: HKCU; Subkey: "Software\Classes\' + $extension + '\OpenWithProgids"; ValueType: none; ValueName: "' + $progId + '"; Flags: uninsdeletevalue'
+    'Root: HKCU; Subkey: "Software\Classes\' + $extension + '\OpenWithProgids"; ValueName: "Piccasa.Image"; Flags: deletevalue'
+    'Root: HKCU; Subkey: "Software\Piccasa\Capabilities\FileAssociations"; ValueType: string; ValueName: "' + $extension + '"; ValueData: "' + $progId + '"'
     'Root: HKCU; Subkey: "Software\Classes\Applications\Lorea.exe\SupportedTypes"; ValueType: string; ValueName: "' + $extension + '"; ValueData: ""'
 }
 New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot 'tmp') | Out-Null

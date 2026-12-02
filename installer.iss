@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ; Copyright (c) 2026 Lorea contributors
-#define AppVersion "0.1.12"
+#define AppVersion "0.1.13"
 [Setup]
 AppId={{26C012DA-5431-49E7-9F30-C70390DFD7B1}
 AppName=Lorea
@@ -29,6 +29,8 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Flags: unchecked
 Name: "svgthumbnails"; Description: "Mostrar miniaturas SVG en el Explorador (si no existe otro proveedor)"
+Name: "heicthumbnails"; Description: "Mostrar miniaturas HEIC y HEIF en el Explorador (si no existe otro proveedor)"
+Name: "heicthumbnails\preferlorea"; Description: "Usar Lorea si Windows no puede mostrar las miniaturas HEIC y HEIF"; Flags: unchecked
 
 [Files]
 Source: "LICENSE"; DestDir: "{app}"; DestName: "COPYING.txt"; Flags: ignoreversion
@@ -37,8 +39,8 @@ Source: "BRANDING.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\source\Lorea-source.zip"; DestDir: "{app}\source"; Flags: ignoreversion
 Source: "dist\Lorea-release.exe"; DestDir: "{app}"; DestName: "Lorea.exe"; Flags: ignoreversion
-Source: "dist\Lorea.Thumbnails.dll"; DestDir: "{app}"; DestName: "Lorea.Thumbnails-{#AppVersion}.dll"; Flags: ignoreversion; Tasks: svgthumbnails
-Source: "thumbnail-policy\policy.xml"; DestDir: "{app}\thumbnail-policy"; Flags: ignoreversion; Tasks: svgthumbnails
+Source: "dist\Lorea.Thumbnails.dll"; DestDir: "{app}"; DestName: "Lorea.Thumbnails-{#AppVersion}.dll"; Flags: ignoreversion; Tasks: svgthumbnails or heicthumbnails
+Source: "thumbnail-policy\policy.xml"; DestDir: "{app}\thumbnail-policy"; Flags: ignoreversion; Tasks: svgthumbnails or heicthumbnails
 Source: "dist\codecs\magick.exe"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\*.xml"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\*.icc"; DestDir: "{app}\codecs"; Flags: ignoreversion
@@ -55,16 +57,17 @@ Type: files; Name: "{autoprograms}\Piccasa.lnk"
 Type: files; Name: "{autodesktop}\Piccasa.lnk"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}"; ValueType: string; ValueData: "Lorea SVG thumbnails"; Flags: uninsdeletekey; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueData: "mscoree.dll"; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Class"; ValueData: "Piccasa.SvgThumbnails"; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Assembly"; ValueData: "Lorea.Thumbnails, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "RuntimeVersion"; ValueData: "v4.0.30319"; Tasks: svgthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "CodeBase"; ValueData: "file:///{app}\Lorea.Thumbnails-{#AppVersion}.dll"; Tasks: svgthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}"; ValueType: string; ValueData: "Lorea image thumbnails"; Flags: uninsdeletekey; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueData: "mscoree.dll"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Class"; ValueData: "Piccasa.SvgThumbnails"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Assembly"; ValueData: "Lorea.Thumbnails, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "RuntimeVersion"; ValueData: "v4.0.30319"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "CodeBase"; ValueData: "file:///{app}\Lorea.Thumbnails-{#AppVersion}.dll"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueName: "Piccasa"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\Piccasa.exe"; Flags: deletekey
-Root: HKCU; Subkey: "Software\Classes\Piccasa.Image"; ValueType: string; ValueData: "Imagen de Lorea"; Flags: uninsdeletekey
+; Preserve existing Windows defaults while letting the shell show an extension-based type.
+Root: HKCU; Subkey: "Software\Classes\Piccasa.Image"; ValueType: string; ValueData: ""; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Piccasa.Image\DefaultIcon"; ValueType: string; ValueData: "{app}\Lorea.exe,0"
 Root: HKCU; Subkey: "Software\Classes\Piccasa.Image\shell\open\command"; ValueType: string; ValueData: """{app}\Lorea.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\Applications\Lorea.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Lorea"; Flags: uninsdeletekey
@@ -83,6 +86,7 @@ Filename: "ms-settings:defaultapps?registeredAppUser=Lorea"; Description: "Elegi
 [Code]
 const
   ThumbnailClass = '{D7903169-9D1C-4CB8-9CA1-884652133E71}';
+  WindowsImageThumbnailClass = '{C7657C4A-9F68-40FA-A4DF-96BC08EB3551}';
   HandlerSuffix = '\shellex\{E357FCCD-A995-4576-B01F-234630154E96}';
 
 procedure SHChangeNotify(EventID: Integer; Flags: Cardinal; Item1, Item2: Integer);
@@ -98,36 +102,51 @@ begin
   Result := not StartedFromUpdater;
 end;
 
-function HasOtherProvider(Key: String): Boolean;
+function HasOtherProvider(Key: String; PreferLorea: Boolean): Boolean;
 var Value: String;
 begin
   Result := RegQueryStringValue(HKCR, Key + HandlerSuffix, '', Value) and
-    (Value <> '') and (CompareText(Value, ThumbnailClass) <> 0);
+    (Value <> '') and (CompareText(Value, ThumbnailClass) <> 0) and
+    (not PreferLorea or (CompareText(Value, WindowsImageThumbnailClass) <> 0));
 end;
 
-procedure RemoveOwnThumbnail;
+procedure RemoveOwnThumbnail(Extension: String);
 var Value, Key: String;
 begin
-  Key := 'Software\Classes\.svg' + HandlerSuffix;
+  Key := 'Software\Classes\' + Extension + HandlerSuffix;
   if RegQueryStringValue(HKCU, Key, '', Value) and (CompareText(Value, ThumbnailClass) = 0) then begin
     RegDeleteValue(HKCU, Key, '');
     RegDeleteKeyIfEmpty(HKCU, Key);
   end;
 end;
 
+procedure ConfigureThumbnail(Extension, Task: String);
+var ProgID, UserProvider: String; Conflict, PreferLorea: Boolean;
+begin
+  if WizardIsTaskSelected(Task) then begin
+    PreferLorea := (Task = 'heicthumbnails') and WizardIsTaskSelected('heicthumbnails\preferlorea');
+    Conflict := HasOtherProvider(Extension, PreferLorea) or
+      HasOtherProvider('SystemFileAssociations\' + Extension, PreferLorea);
+    if RegQueryStringValue(HKCU, 'Software\Classes\' + Extension + HandlerSuffix, '', UserProvider) then
+      Conflict := Conflict or ((UserProvider <> '') and (CompareText(UserProvider, ThumbnailClass) <> 0));
+    if RegQueryStringValue(HKCR, Extension, '', ProgID) then Conflict := Conflict or HasOtherProvider(ProgID, PreferLorea);
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + Extension + '\UserChoice', 'ProgId', ProgID) then
+      Conflict := Conflict or HasOtherProvider(ProgID, PreferLorea);
+    if not Conflict then
+      RegWriteStringValue(HKCU, 'Software\Classes\' + Extension + HandlerSuffix, '', ThumbnailClass)
+    else begin
+      RemoveOwnThumbnail(Extension);
+      Log(Extension + ' thumbnails: another provider exists; leaving it unchanged.');
+    end;
+  end else RemoveOwnThumbnail(Extension);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
-var ProgID: String; Conflict: Boolean;
 begin
   if CurStep = ssPostInstall then begin
-    if WizardIsTaskSelected('svgthumbnails') then begin
-      Conflict := HasOtherProvider('.svg') or HasOtherProvider('SystemFileAssociations\.svg');
-      if RegQueryStringValue(HKCR, '.svg', '', ProgID) then Conflict := Conflict or HasOtherProvider(ProgID);
-      if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.svg\UserChoice', 'ProgId', ProgID) then
-        Conflict := Conflict or HasOtherProvider(ProgID);
-      if not Conflict then
-        RegWriteStringValue(HKCU, 'Software\Classes\.svg' + HandlerSuffix, '', ThumbnailClass)
-      else Log('SVG thumbnails: another provider exists; leaving it unchanged.');
-    end else RemoveOwnThumbnail;
+    ConfigureThumbnail('.svg', 'svgthumbnails');
+    ConfigureThumbnail('.heic', 'heicthumbnails');
+    ConfigureThumbnail('.heif', 'heicthumbnails');
     SHChangeNotify($08000000, 0, 0, 0);
   end;
 end;
@@ -135,7 +154,9 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then begin
-    RemoveOwnThumbnail;
+    RemoveOwnThumbnail('.svg');
+    RemoveOwnThumbnail('.heic');
+    RemoveOwnThumbnail('.heif');
     SHChangeNotify($08000000, 0, 0, 0);
   end;
 end;

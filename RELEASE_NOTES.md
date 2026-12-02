@@ -1,3 +1,8 @@
+# Lorea 0.1.13
+
+- El instalador distingue las extensiones en la columna **Tipo** del Explorador y conserva las asociaciones ya elegidas para abrir archivos con Lorea.
+- El instalador ofrece miniaturas **HEIC y HEIF**. Si el proveedor integrado de Windows solo muestra iconos, hay una opción para dar prioridad a Lorea en la cuenta actual.
+
 # Lorea 0.1.12
 
 - El icono de luna permite elegir **Usar tema del sistema**, **Claro** u **Oscuro**. Lorea recuerda la elección y, en modo Sistema, sigue los cambios de Windows mientras está abierto.

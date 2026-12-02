@@ -28,9 +28,11 @@ Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1` en esta carpeta. 
 
 `dist/installer/Lorea-Setup.exe` instala para el usuario actual en `%LOCALAPPDATA%/Programs/Lorea`, con acceso directo en Inicio y desinstalador en Panel de control > Programas y características. Registra los formatos de imagen en Abrir con y Aplicaciones predeterminadas, sin cambiar automáticamente la selección del usuario. Al terminar, el instalador ofrece abrir los ajustes de aplicaciones predeterminadas. El desinstalador elimina archivos instalados y registros propios, sin borrar fotografías. El instalador no está firmado.
 
-### Miniaturas SVG en el Explorador
+### Miniaturas SVG, HEIC y HEIF en el Explorador
 
-El instalador ofrece **Mostrar miniaturas SVG en el Explorador**. El proveedor se registra solo para el usuario actual y respeta otros proveedores existentes. También puede leer vectores Android guardados con extensión `.svg`. No cambia el programa predeterminado ni incluye panel de vista previa o miniaturas de otros formatos.
+El instalador ofrece opciones independientes para mostrar miniaturas **SVG** y **HEIC/HEIF** en el Explorador. El proveedor se registra solo para el usuario actual y respeta otros proveedores existentes. La opción SVG también admite vectores Android con extensión `.svg`. Las opciones añaden miniaturas en las carpetas y conservan el programa predeterminado.
+
+Si el proveedor integrado de Windows muestra solo iconos para HEIC o HEIF, puedes marcar **Usar Lorea si Windows no puede mostrar las miniaturas HEIC y HEIF**. Esto da prioridad a Lorea para esas extensiones en tu cuenta y conserva el proveedor de Windows para cuando desmarques la opción.
 
 La extensión implementa `IInitializeWithStream` e `IThumbnailProvider` y mantiene el aislamiento de miniaturas de Windows: no desactiva `DisableProcessIsolation`. Renderiza con límites de tamaño y tiempo; rechaza archivos inválidos y SVG con scripts o recursos externos. Algunos SVG complejos pueden conservar el icono de archivo. Las miniaturas no son animadas. Al desinstalar se elimina únicamente el registro de miniaturas que todavía pertenezca a Lorea. Puedes desactivarlo ejecutando de nuevo el instalador y desmarcando esa opción.
 
