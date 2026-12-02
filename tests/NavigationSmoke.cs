@@ -7,6 +7,9 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Piccasa;
 
@@ -37,6 +40,8 @@ class NavigationSmoke
                 if (load.GetValue(viewer)!=null || (int)typeof(Viewer).GetField("index",Instance).GetValue(viewer)!=2)
                     throw new Exception("The newest navigation request did not win.");
 
+                await TestZoomAndDrag(viewer);
+                await TestFolderOpening(viewer,photos);
                 var decode=typeof(Viewer).GetMethod("DecodePath",BindingFlags.NonPublic|BindingFlags.Static);
                 string path=await Task.Run(() => (string)decode.Invoke(null,new object[] { photos[0],CancellationToken.None,true }));
                 using (var stream=File.OpenRead(path)) {
@@ -54,5 +59,64 @@ class NavigationSmoke
         };
         app.Run(viewer);
         return exitCode;
+    }
+
+    static async Task TestZoomAndDrag(Viewer viewer)
+    {
+        var type=typeof(Viewer);
+        var detail=type.GetMethod("LoadZoomDetail",Instance);
+        var request=type.GetField("detailLoad",Instance);
+        var zoom=type.GetField("zoomTarget",Instance);
+        var photo=(Image)type.GetField("photo",Instance).GetValue(viewer);
+        var source=(BitmapSource)photo.Source;
+        double fit=Math.Min(photo.ActualWidth/source.Width,photo.ActualHeight/source.Height);
+        var presentation=PresentationSource.FromVisual(viewer);
+        if(fit<=0 || presentation==null) throw new Exception("The photo was not laid out.");
+        double pixelsPerZoom=source.Width*fit*presentation.CompositionTarget.TransformToDevice.M11;
+        int first=2600, last=4500;
+        zoom.SetValue(viewer,(first+0.5)/pixelsPerZoom);
+        detail.Invoke(viewer,null);
+        if(request.GetValue(viewer)==null) throw new Exception("The first detail request did not start.");
+        zoom.SetValue(viewer,(last+32.0)/pixelsPerZoom);
+        detail.Invoke(viewer,null);
+        var timer=Stopwatch.StartNew();
+        while(((BitmapSource)photo.Source).PixelWidth<last && timer.ElapsedMilliseconds<15000) await Task.Delay(25);
+        if(((BitmapSource)photo.Source).PixelWidth<last)
+            throw new Exception("The final zoom request did not load after the first decode.");
+
+        type.GetMethod("OriginalSize",Instance).Invoke(viewer,null);
+        source=(BitmapSource)photo.Source;
+        double fittedWidth=source.Width*Math.Min(photo.ActualWidth/source.Width,photo.ActualHeight/source.Height);
+        double left=(photo.ActualWidth-fittedWidth)/2;
+        double displayed=photo.PointToScreen(new Point(left+fittedWidth,0)).X-photo.PointToScreen(new Point(left,0)).X;
+        int originalWidth=(int)type.GetField("originalPixelWidth",Instance).GetValue(viewer);
+        if(Math.Abs(displayed-originalWidth)>2) throw new Exception("The 1:1 view is not using the original pixel width.");
+
+        var dragging=type.GetField("dragging",Instance);
+        dragging.SetValue(viewer,true);
+        photo.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,0) { RoutedEvent=Mouse.LostMouseCaptureEvent });
+        if((bool)dragging.GetValue(viewer)) throw new Exception("Dragging stayed active after mouse capture was lost.");
+        Console.WriteLine("PASS newest zoom detail, 1:1 pixel width and lost mouse capture.");
+    }
+
+    static async Task TestFolderOpening(Viewer viewer,string[] photos)
+    {
+        var type=typeof(Viewer);
+        var open=type.GetMethod("LoadPath",Instance);
+        var folder=type.GetField("folderLoad",Instance);
+        var load=type.GetField("photoLoad",Instance);
+        open.Invoke(viewer,new object[] { photos[0],IntPtr.Zero });
+        if(folder.GetValue(viewer)==null) throw new Exception("Folder opening did not yield to the dispatcher.");
+        open.Invoke(viewer,new object[] { photos[2],IntPtr.Zero });
+        var timer=Stopwatch.StartNew();
+        while((folder.GetValue(viewer)!=null || load.GetValue(viewer)!=null) && timer.ElapsedMilliseconds<15000)
+            await Task.Delay(25);
+        var displayed=(string[])type.GetField("files",Instance).GetValue(viewer);
+        int index=(int)type.GetField("index",Instance).GetValue(viewer);
+        if(folder.GetValue(viewer)!=null || load.GetValue(viewer)!=null)
+            throw new Exception("The newest folder request did not complete.");
+        if(!string.Equals(displayed[index],photos[2],StringComparison.OrdinalIgnoreCase))
+            throw new Exception("A stale folder request replaced the selected file.");
+        Console.WriteLine("PASS asynchronous folder opening and latest request.");
     }
 }

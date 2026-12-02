@@ -1,3 +1,10 @@
+# Lorea 0.1.15
+
+- La política del decodificador habilita únicamente los formatos de imagen autorizados. La lectura de SVG usa límites de complejidad y las miniaturas verifican las marcas HEIF.
+- Al abrir una carpeta, Lorea lee el orden del Explorador en segundo plano. El zoom carga el detalle pendiente y el arrastre se detiene al perder la captura del mouse.
+- **1:1** usa los píxeles físicos del monitor. Los botones con iconos tienen nombres accesibles y se añadieron atajos para copiar, hacer zoom y controlar la presentación.
+- Los vectores Android admiten recortes y opacidad de relleno y trazo. Se corrigió la copia de la tarjeta de error y se reforzó la limpieza de archivos temporales y bibliotecas antiguas.
+
 # Lorea 0.1.14
 
 - El visor y las miniaturas aplican una política de decodificación más restrictiva. Lorea valida los SVG antes de renderizarlos y comprueba las marcas HEIF de los archivos usados para miniaturas.

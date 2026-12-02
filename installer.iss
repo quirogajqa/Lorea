@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ; Copyright (c) 2026 Lorea contributors
-#define AppVersion "0.1.14"
+#define AppVersion "0.1.15"
 [Setup]
 AppId={{26C012DA-5431-49E7-9F30-C70390DFD7B1}
 AppName=Lorea
@@ -43,7 +43,7 @@ Source: "dist\Lorea-release.exe.config"; DestDir: "{app}"; DestName: "Lorea.exe.
 Source: "dist\Lorea.Thumbnails.dll"; DestDir: "{app}"; DestName: "Lorea.Thumbnails-{#AppVersion}.dll"; Flags: ignoreversion; Tasks: svgthumbnails or heicthumbnails
 Source: "thumbnail-policy\policy.xml"; DestDir: "{app}\thumbnail-policy"; Flags: ignoreversion
 Source: "dist\codecs\magick.exe"; DestDir: "{app}\codecs"; Flags: ignoreversion
-Source: "dist\codecs\*.xml"; DestDir: "{app}\codecs"; Flags: ignoreversion
+Source: "dist\codecs\*.xml"; DestDir: "{app}\codecs"; Excludes: "delegates.xml"; Flags: ignoreversion
 Source: "dist\codecs\*.icc"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\LICENSE.txt"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\NOTICE.txt"; DestDir: "{app}\codecs"; Flags: ignoreversion
@@ -54,6 +54,7 @@ Name: "{autodesktop}\Lorea"; Filename: "{app}\Lorea.exe"; Tasks: desktopicon
 
 [InstallDelete]
 Type: files; Name: "{app}\Piccasa.exe"
+Type: files; Name: "{app}\codecs\delegates.xml"
 Type: files; Name: "{autoprograms}\Piccasa.lnk"
 Type: files; Name: "{autodesktop}\Piccasa.lnk"
 
@@ -142,19 +143,56 @@ begin
   end else RemoveOwnThumbnail(Extension);
 end;
 
-procedure CleanOldThumbnailLibraries;
+function ReadThumbnailLibraryVersion(Name: String; var VersionMS, VersionLS: Cardinal): Boolean;
+var Version, MajorText, MinorText, PatchText: String;
+    Separator, Major, Minor, Patch: Integer;
+begin
+  Result := False;
+  if (CompareText(Copy(Name, 1, Length('Lorea.Thumbnails-')), 'Lorea.Thumbnails-') <> 0) or
+    (CompareText(ExtractFileExt(Name), '.dll') <> 0) then Exit;
+  Version := Copy(Name, Length('Lorea.Thumbnails-') + 1,
+    Length(Name) - Length('Lorea.Thumbnails-') - Length('.dll'));
+  Separator := Pos('.', Version);
+  if Separator = 0 then Exit;
+  MajorText := Copy(Version, 1, Separator - 1);
+  Delete(Version, 1, Separator);
+  Separator := Pos('.', Version);
+  if Separator = 0 then Exit;
+  MinorText := Copy(Version, 1, Separator - 1);
+  PatchText := Copy(Version, Separator + 1, Length(Version));
+  Major := StrToIntDef(MajorText, -1);
+  Minor := StrToIntDef(MinorText, -1);
+  Patch := StrToIntDef(PatchText, -1);
+  if (Major < 0) or (Major > 65535) or (Minor < 0) or (Minor > 65535) or
+    (Patch < 0) or (Patch > 65535) then Exit;
+  if (IntToStr(Major) <> MajorText) or (IntToStr(Minor) <> MinorText) or (IntToStr(Patch) <> PatchText) then Exit;
+  VersionMS := (Cardinal(Major) shl 16) or Cardinal(Minor);
+  VersionLS := Cardinal(Patch) shl 16;
+  Result := True;
+end;
+
+procedure RemoveOwnedThumbnailClass;
+var Key, RegisteredClass: String;
+begin
+  Key := 'Software\Classes\CLSID\' + ThumbnailClass;
+  if RegQueryStringValue(HKCU, Key + '\InprocServer32', 'Class', RegisteredClass) and
+    (CompareText(RegisteredClass, 'Piccasa.SvgThumbnails') = 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, Key);
+end;
+
+procedure CleanOldThumbnailLibraries(Uninstalling: Boolean);
 var LibraryFile: TFindRec; DirectoryPath: String;
     CurrentMS, CurrentLS, FileMS, FileLS: Cardinal;
 begin
   DirectoryPath := ExpandConstant('{app}\');
-  if not GetVersionNumbers(DirectoryPath + 'Lorea.exe', CurrentMS, CurrentLS) then Exit;
+  if not ReadThumbnailLibraryVersion('Lorea.Thumbnails-{#AppVersion}.dll', CurrentMS, CurrentLS) then Exit;
   if FindFirst(DirectoryPath + 'Lorea.Thumbnails-*.dll', LibraryFile) then begin
     try
       repeat
         if ((LibraryFile.Attributes and $410) = 0) and
-          (CompareText(LibraryFile.Name, 'Lorea.Thumbnails-{#AppVersion}.dll') <> 0) and
-          GetVersionNumbers(DirectoryPath + LibraryFile.Name, FileMS, FileLS) and
-          ((FileMS < CurrentMS) or ((FileMS = CurrentMS) and (FileLS < CurrentLS))) then
+          ReadThumbnailLibraryVersion(LibraryFile.Name, FileMS, FileLS) and
+          ((FileMS < CurrentMS) or
+            ((FileMS = CurrentMS) and ((FileLS < CurrentLS) or (Uninstalling and (FileLS = CurrentLS))))) then
           if not DeleteFile(DirectoryPath + LibraryFile.Name) then
             Log('Could not remove an old thumbnail library: ' + LibraryFile.Name);
       until not FindNext(LibraryFile);
@@ -170,7 +208,9 @@ begin
     ConfigureThumbnail('.svg', 'svgthumbnails');
     ConfigureThumbnail('.heic', 'heicthumbnails');
     ConfigureThumbnail('.heif', 'heicthumbnails');
-    CleanOldThumbnailLibraries;
+    if not WizardIsTaskSelected('svgthumbnails') and not WizardIsTaskSelected('heicthumbnails') then
+      RemoveOwnedThumbnailClass;
+    CleanOldThumbnailLibraries(False);
     SHChangeNotify($08000000, 0, 0, 0);
   end;
 end;
@@ -181,6 +221,7 @@ begin
     RemoveOwnThumbnail('.svg');
     RemoveOwnThumbnail('.heic');
     RemoveOwnThumbnail('.heif');
+    RemoveOwnedThumbnailClass;
     SHChangeNotify($08000000, 0, 0, 0);
-  end;
+  end else if CurUninstallStep = usPostUninstall then CleanOldThumbnailLibraries(True);
 end;

@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Piccasa
 {
@@ -15,18 +17,43 @@ namespace Piccasa
         const uint AllItemsInViewOrder = 0x80000002;
         const uint FileSystemPath = 0x80058000;
 
-        internal static string[] Sort(string directory, IEnumerable<string> paths)
+        internal static async Task<string[]> ReadAsync(string directory, Func<string,bool> isSupported, IntPtr preferredWindow, CancellationToken cancellation)
+        {
+            var paths=await Task.Run(() => Directory.EnumerateFiles(directory).Where(path => {
+                cancellation.ThrowIfCancellationRequested();
+                return isSupported(path);
+            }).ToArray(),cancellation).ConfigureAwait(false);
+            using (var request=CancellationTokenSource.CreateLinkedTokenSource(cancellation)) {
+                var shellCancellation=request.Token;
+                var completion=new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var worker=new Thread(delegate() {
+                    try { completion.TrySetResult(Sort(paths,VisiblePaths(directory,preferredWindow,shellCancellation))); }
+                    catch (OperationCanceledException) { completion.TrySetCanceled(); }
+                    catch (Exception) { completion.TrySetResult(Sort(paths,new string[0])); }
+                }) { IsBackground=true };
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+                var timeout=Task.Delay(2000,cancellation);
+                if (await Task.WhenAny(completion.Task,timeout).ConfigureAwait(false)==completion.Task)
+                    return await completion.Task.ConfigureAwait(false);
+                request.Cancel();
+                cancellation.ThrowIfCancellationRequested();
+                return Sort(paths,new string[0]);
+            }
+        }
+
+        static string[] Sort(IEnumerable<string> paths, IEnumerable<string> visible)
         {
             var remaining = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
             var ordered = new List<string>(remaining.Count);
-            foreach (string path in VisiblePaths(directory))
+            foreach (string path in visible)
                 if (remaining.Remove(path)) ordered.Add(path);
             ordered.AddRange(remaining.OrderBy(Path.GetFileName,
                 Comparer<string>.Create((left, right) => StrCmpLogicalW(left, right))));
             return ordered.ToArray();
         }
 
-        static List<string> VisiblePaths(string directory)
+        static List<string> VisiblePaths(string directory, IntPtr preferredWindow, CancellationToken cancellation)
         {
             var ordered = new List<string>();
             object windowsObject=null;
@@ -34,7 +61,9 @@ namespace Piccasa
                 windowsObject=Activator.CreateInstance(Type.GetTypeFromCLSID(ShellWindows,true));
                 dynamic windows=windowsObject;
                 int count = windows.Count;
+                var fallback=new List<int>();
                 for (int i = 0; i < count; i++) {
+                    cancellation.ThrowIfCancellationRequested();
                     object windowObject=null;
                     try {
                         windowObject=windows.Item(i);
@@ -43,9 +72,25 @@ namespace Piccasa
                         Uri location;
                         if (!Uri.TryCreate((string)window.LocationURL, UriKind.Absolute, out location) ||
                             !location.IsFile || !SameDirectory(location.LocalPath, directory)) continue;
-                        if (ReadViewPaths(windowObject,ordered)) break;
+                        if (preferredWindow==IntPtr.Zero || new IntPtr(Convert.ToInt64((object)window.HWND))==preferredWindow) {
+                            if (ReadViewPaths(windowObject,ordered,cancellation)) return ordered;
+                        } else fallback.Add(i);
                     } catch (COMException) { }
                     catch (InvalidCastException) { }
+                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                    finally { ReleaseShellObject(windowObject); }
+                }
+                foreach(int index in fallback) {
+                    cancellation.ThrowIfCancellationRequested();
+                    object windowObject=null;
+                    try {
+                        windowObject=windows.Item(index);
+                        dynamic window=windowObject;
+                        Uri location;
+                        if (windowObject!=null && Uri.TryCreate((string)window.LocationURL,UriKind.Absolute,out location) &&
+                            location.IsFile && SameDirectory(location.LocalPath,directory) &&
+                            ReadViewPaths(windowObject,ordered,cancellation)) break;
+                    } catch (COMException) { }
                     catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
                     finally { ReleaseShellObject(windowObject); }
                 }
@@ -55,7 +100,7 @@ namespace Piccasa
             return ordered;
         }
 
-        static bool ReadViewPaths(object window, List<string> ordered)
+        static bool ReadViewPaths(object window, List<string> ordered, CancellationToken cancellation)
         {
             var provider=window as IShellServiceProvider;
             if (provider==null) return false;
@@ -72,6 +117,7 @@ namespace Piccasa
                 uint itemCount;
                 if (items==null || items.GetCount(out itemCount)<0) return false;
                 for (uint index=0; index<itemCount; index++) {
+                    cancellation.ThrowIfCancellationRequested();
                     IShellItem item=null;
                     try {
                         string path;
@@ -99,6 +145,8 @@ namespace Piccasa
 
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern int StrCmpLogicalW(string left, string right);
+        [DllImport("user32.dll")]
+        internal static extern IntPtr GetForegroundWindow();
 
         [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IShellServiceProvider

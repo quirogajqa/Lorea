@@ -37,7 +37,9 @@ namespace Piccasa {
                 return false;
             uint boxSize = ((uint)header[0]<<24) | ((uint)header[1]<<16) | ((uint)header[2]<<8) | header[3];
             if (boxSize<16 || boxSize>Math.Min(length,4096) || boxSize%4!=0) return false;
-            if (HevcBrands.Contains(Encoding.ASCII.GetString(header,8,4))) return true;
+            string major=Encoding.ASCII.GetString(header,8,4);
+            if (HevcBrands.Contains(major)) return true;
+            if (major!="mif1" && major!="msf1") return false;
             // mif1/msf1 are container brands. A HEVC-compatible brand must also be present.
             for (int offset=16; offset<boxSize; offset+=4)
                 if (HevcBrands.Contains(Encoding.ASCII.GetString(header,offset,4))) return true;
@@ -87,7 +89,7 @@ namespace Piccasa {
                 ImageDecoding.ConfigureImagePolicy(info,root);
                 using(var process=Process.Start(info)) {
                     var errors=process.StandardError.ReadToEndAsync();
-                    if(!process.WaitForExit(8000)) { process.Kill(); return Fail; }
+                    if(!process.WaitForExit(8000)) { ImageDecoding.StopDecoder(process); return Fail; }
                     if(process.ExitCode!=0 || !File.Exists(output)) return Fail;
                 }
                 BitmapSource frame;
@@ -102,8 +104,7 @@ namespace Piccasa {
             } catch {
                 if(bitmap!=IntPtr.Zero) DeleteObject(bitmap);bitmap=IntPtr.Zero;return Fail;
             } finally {
-                foreach(string path in new[]{input,normalized,output}) try { if(File.Exists(path)) File.Delete(path); } catch { }
-                try { if(Directory.Exists(directory)) Directory.Delete(directory,false); } catch { }
+                ImageDecoding.CleanWorkDirectory(directory);
             }
         }
         [StructLayout(LayoutKind.Sequential)] struct BitmapInfo {

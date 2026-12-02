@@ -19,16 +19,69 @@ namespace Piccasa
             string policy = Path.Combine(root,"thumbnail-policy");
             if (!File.Exists(Path.Combine(policy,"policy.xml"))) throw new IOException("Falta la política del decodificador.");
             info.EnvironmentVariables["MAGICK_CONFIGURE_PATH"] = policy;
+            info.EnvironmentVariables["MAGICK_TEMPORARY_PATH"] = info.WorkingDirectory;
+        }
+
+        internal static void StopDecoder(Process process)
+        {
+            try {
+                if (!process.HasExited) process.Kill();
+            } catch (InvalidOperationException) {
+            } catch (System.ComponentModel.Win32Exception) {
+            }
+            try { process.WaitForExit(2000); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+
+        internal static void CleanWorkDirectory(string path)
+        {
+            try {
+                var directory=new DirectoryInfo(path);
+                if (!directory.Exists || (directory.Attributes&FileAttributes.ReparsePoint)!=0) return;
+                foreach (var file in directory.EnumerateFiles()) {
+                    if (!Regex.IsMatch(file.Name,@"\A(?:input\.[a-z0-9]+|validated\.svg|normalized\.svg|result\.png|thumb\.png|magick-[\w.-]+)\z")) continue;
+                    try { file.Delete(); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                if (directory.GetFileSystemInfos().Length==0) directory.Delete();
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+        }
+
+        internal static void CleanOldWorkDirectories(string root, string prefix)
+        {
+            try {
+                var parent=new DirectoryInfo(root);
+                if (!parent.Exists || (parent.Attributes&FileAttributes.ReparsePoint)!=0) return;
+                DateTime cutoff=DateTime.UtcNow.AddDays(-7);
+                foreach (var entry in parent.EnumerateDirectories(prefix+"*")) {
+                    Guid id;
+                    if (entry.Name.StartsWith(prefix,StringComparison.Ordinal) &&
+                        Guid.TryParseExact(entry.Name.Substring(prefix.Length),"N",out id) &&
+                        entry.LastWriteTimeUtc<cutoff)
+                        CleanWorkDirectory(entry.FullName);
+                }
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
         }
 
         const int SvgLimit = 8 * 1024 * 1024;
+        const string SvgNamespace="http://www.w3.org/2000/svg";
+        const string XlinkNamespace="http://www.w3.org/1999/xlink";
         static readonly HashSet<string> UnsafeSvgElements = new HashSet<string>(new[] {
             "script", "style", "foreignObject", "image", "feImage", "use", "animate",
-            "animateMotion", "animateTransform", "animateColor", "set", "discard"
+            "animateMotion", "animateTransform", "animateColor", "set", "discard", "pattern", "mask", "filter"
+        }, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> SvgResourceElements = new HashSet<string>(new[] {
+            "clipPath", "linearGradient", "radialGradient", "marker"
         }, StringComparer.OrdinalIgnoreCase);
         static readonly Regex SvgUrl = new Regex(@"url\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        static readonly Regex LocalSvgUrl = new Regex(@"url\s*\(\s*(['""]?)#[\w.:-]+\1\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        static readonly Regex SvgFragment = new Regex(@"\A#[\w.:-]+\z", RegexOptions.CultureInvariant);
+        static readonly Regex LocalSvgUrl = new Regex(@"url\s*\(\s*(['""]?)#[\w.@:-]+\1\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex SvgFragment = new Regex(@"\A#[\w.@:-]+\z", RegexOptions.CultureInvariant);
 
         static XmlReaderSettings SafeSvgSettings()
         {
@@ -61,29 +114,86 @@ namespace Piccasa
         {
             using (var reader=XmlReader.Create(input,SafeSvgSettings())) {
                 reader.MoveToContent();
-                if (reader.LocalName!="svg" && reader.LocalName!="vector") throw new InvalidDataException("El archivo no contiene un SVG ni un vector Android.");
-                do {
-                    if (reader.Depth>128) throw new InvalidDataException("El vector contiene demasiados niveles.");
-                    if (reader.NodeType!=XmlNodeType.Element) continue;
-                    if (UnsafeSvgElements.Contains(reader.LocalName)) throw new InvalidDataException("El SVG contiene elementos no permitidos.");
+                if (reader.LocalName=="vector") {
+                    int elements=0;
+                    do {
+                        CheckVectorBudget(reader,ref elements,10000);
+                        if (reader.NodeType!=XmlNodeType.Element) continue;
+                        while (reader.MoveToNextAttribute()) {
+                            string value=reader.Value;
+                            if (value.IndexOf('\\')>=0 || value.IndexOf('@')>=0 || value.Contains("/*") || SvgUrl.IsMatch(value))
+                                throw new InvalidDataException("El vector Android contiene referencias no permitidas.");
+                        }
+                        reader.MoveToElement();
+                    } while (reader.Read());
+                } else {
+                    if (reader.LocalName!="svg" || (reader.NamespaceURI!="" && reader.NamespaceURI!=SvgNamespace))
+                        throw new InvalidDataException("El archivo no contiene un SVG ni un vector Android.");
+                    using (var writer=XmlWriter.Create(output)) WriteSvg(reader,writer);
+                    return;
+                }
+            }
+            NormalizeAndroidVector(input,output);
+        }
+
+        static void CheckVectorBudget(XmlReader reader, ref int elements, int limit)
+        {
+            if (reader.Depth>128 || (reader.NodeType==XmlNodeType.Element && ++elements>limit))
+                throw new InvalidDataException("El vector supera el límite de complejidad.");
+        }
+
+        static void WriteSvg(XmlReader reader, XmlWriter writer)
+        {
+            int elements=0, references=0, resourceDepth=-1, ignoredDepth=-1;
+            do {
+                CheckVectorBudget(reader,ref elements,50000);
+                if (ignoredDepth>=0) {
+                    if (reader.Depth==ignoredDepth && reader.NodeType==XmlNodeType.EndElement) ignoredDepth=-1;
+                    continue;
+                }
+                if (reader.NodeType==XmlNodeType.Element) {
+                    string element=reader.LocalName;
+                    bool empty=reader.IsEmptyElement;
+                    if (element=="metadata" || (reader.NamespaceURI!="" && reader.NamespaceURI!=SvgNamespace)) {
+                        if (!empty) ignoredDepth=reader.Depth;
+                        continue;
+                    }
+                    if (UnsafeSvgElements.Contains(element)) throw new InvalidDataException("El SVG contiene elementos no permitidos.");
+                    if (resourceDepth<0 && SvgResourceElements.Contains(element)) resourceDepth=reader.Depth;
+                    writer.WriteStartElement(reader.Prefix,element,reader.NamespaceURI);
                     while (reader.MoveToNextAttribute()) {
+                        if (reader.NamespaceURI!="" && reader.NamespaceURI!=XlinkNamespace &&
+                            reader.NamespaceURI!="http://www.w3.org/XML/1998/namespace") continue;
                         string name=reader.LocalName, value=reader.Value.Trim();
+                        bool href=name.Equals("href",StringComparison.OrdinalIgnoreCase);
+                        bool style=name.Equals("style",StringComparison.OrdinalIgnoreCase);
+                        var urls=LocalSvgUrl.Matches(value);
+                        int count=urls.Count+(href ? 1 : 0);
                         if (name.Equals("src",StringComparison.OrdinalIgnoreCase) ||
                             name.Equals("base",StringComparison.OrdinalIgnoreCase) ||
                             name.StartsWith("on",StringComparison.OrdinalIgnoreCase) ||
-                            (name.Equals("href",StringComparison.OrdinalIgnoreCase) && !SvgFragment.IsMatch(value)) ||
-                            value.IndexOf('\\')>=0 || value.IndexOf('@')>=0 || value.Contains("/*") ||
-                            SvgUrl.IsMatch(LocalSvgUrl.Replace(value,"")))
+                            (href && !SvgFragment.IsMatch(value)) ||
+                            (style && value.IndexOf('@')>=0) ||
+                            (name!="id" && (value.IndexOf('\\')>=0 || value.Contains("/*"))) ||
+                            SvgUrl.IsMatch(LocalSvgUrl.Replace(value,"")) ||
+                            (count>0 && (resourceDepth>=0 || (references+=count)>2048)))
                             throw new InvalidDataException("El SVG contiene referencias no permitidas.");
+                        writer.WriteAttributeString(reader.Prefix,name,reader.NamespaceURI,reader.Value);
                     }
                     reader.MoveToElement();
-                } while (reader.Read());
-            }
-            if (NormalizeAndroidVector(input,output)) return;
-            // Rewrite the parsed XML so declarations and processing instructions never reach the renderer.
-            var document=new XmlDocument { XmlResolver=null, PreserveWhitespace=true };
-            using (var reader=XmlReader.Create(input,SafeSvgSettings())) document.Load(reader);
-            document.Save(output);
+                    if (empty) {
+                        writer.WriteEndElement();
+                        if (resourceDepth==reader.Depth) resourceDepth=-1;
+                    }
+                } else if (reader.NodeType==XmlNodeType.EndElement) {
+                    writer.WriteFullEndElement();
+                    if (resourceDepth==reader.Depth) resourceDepth=-1;
+                } else if (reader.NodeType==XmlNodeType.Whitespace || reader.NodeType==XmlNodeType.SignificantWhitespace) {
+                    writer.WriteWhitespace(reader.Value);
+                } else if (reader.NodeType==XmlNodeType.Text || reader.NodeType==XmlNodeType.CDATA) {
+                    writer.WriteString(reader.Value);
+                }
+            } while (reader.Read());
         }
         internal static bool NormalizeAndroidVector(string input,string output)
         {
@@ -99,45 +209,103 @@ namespace Piccasa
             const string android="http://schemas.android.com/apk/res/android";
             string width=root.GetAttribute("viewportWidth",android),height=root.GetAttribute("viewportHeight",android);
             double w,h;
-            if(!double.TryParse(width,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out w) || !double.TryParse(height,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out h) || w<=0 || h<=0) throw new IOException("El vector Android no tiene dimensiones válidas.");
+            if(!double.TryParse(width,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out w) || !double.TryParse(height,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out h) || !(w>0 && w<=32768 && h>0 && h<=32768)) throw new IOException("El vector Android no tiene dimensiones válidas.");
             using(var writer=XmlWriter.Create(output,new XmlWriterSettings { Encoding=Encoding.UTF8 })) {
                 writer.WriteStartElement("svg","http://www.w3.org/2000/svg");
                 writer.WriteAttributeString("width",width); writer.WriteAttributeString("height",height);
                 writer.WriteAttributeString("viewBox","0 0 "+width+" "+height);
-                WriteAndroidPaths(root,writer);
+                int clipId=0;
+                WriteAndroidPaths(root,writer,ref clipId);
                 writer.WriteEndElement();
             }
             return true;
         }
-        static void WriteAndroidPaths(XmlElement parent,XmlWriter writer)
+        const string AndroidNamespace="http://schemas.android.com/apk/res/android";
+
+        static void WriteAndroidPaths(XmlElement parent,XmlWriter writer,ref int clipId)
         {
-            const string ns="http://schemas.android.com/apk/res/android";
+            const string ns=AndroidNamespace;
+            int openClips=0;
             foreach(XmlNode node in parent.ChildNodes) {
                 var element=node as XmlElement;
                 if(element==null) continue;
                 if(element.LocalName=="group") {
                     writer.WriteStartElement("g");
-                    Func<string,string,string> value=(name,fallback)=>element.HasAttribute(name,ns) ? element.GetAttribute(name,ns) : fallback;
-                    string px=value("pivotX","0"),py=value("pivotY","0");
-                    writer.WriteAttributeString("transform","translate("+value("translateX","0")+","+value("translateY","0")+") translate("+px+","+py+") rotate("+value("rotation","0")+") scale("+value("scaleX","1")+","+value("scaleY","1")+") translate(-"+px+",-"+py+")");
-                    WriteAndroidPaths(element,writer);writer.WriteEndElement();
+                    var culture = System.Globalization.CultureInfo.InvariantCulture;
+                    double px = ParseAndroidNumber(element, "pivotX", 0), py = ParseAndroidNumber(element, "pivotY", 0);
+                    double tx = ParseAndroidNumber(element, "translateX", 0), ty = ParseAndroidNumber(element, "translateY", 0);
+                    double rotation = ParseAndroidNumber(element, "rotation", 0);
+                    double sx = ParseAndroidNumber(element, "scaleX", 1), sy = ParseAndroidNumber(element, "scaleY", 1);
+                    writer.WriteAttributeString("transform",
+                        "translate(" + tx.ToString(culture) + "," + ty.ToString(culture) + ") " +
+                        "translate(" + px.ToString(culture) + "," + py.ToString(culture) + ") " +
+                        "rotate(" + rotation.ToString(culture) + ") " +
+                        "scale(" + sx.ToString(culture) + "," + sy.ToString(culture) + ") " +
+                        "translate(" + (-px).ToString(culture) + "," + (-py).ToString(culture) + ")");
+                    WriteAndroidPaths(element,writer,ref clipId);writer.WriteEndElement();
                 } else if(element.LocalName=="path") {
                     writer.WriteStartElement("path");writer.WriteAttributeString("d",element.GetAttribute("pathData",ns));
-                    foreach(var pair in new[]{new[]{"fillColor","fill"},new[]{"strokeColor","stroke"}}) {
-                        string color=element.GetAttribute(pair[0],ns);
-                        if(color=="") color=pair[1]=="fill" ? "none" : "none";
-                        if(color.StartsWith("@") || color.StartsWith("?")) throw new IOException("El vector usa colores externos de Android.");
-                        if(color.Length==9 && color[0]=='#') {
-                            writer.WriteAttributeString(pair[1]+"-opacity",(Convert.ToInt32(color.Substring(1,2),16)/255.0).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                            color="#"+color.Substring(3);
-                        }
-                        writer.WriteAttributeString(pair[1],color);
-                    }
+                    WriteAndroidPaint(element,writer,"fill");
+                    WriteAndroidPaint(element,writer,"stroke");
                     foreach(var pair in new[]{new[]{"strokeWidth","stroke-width"},new[]{"strokeLineCap","stroke-linecap"},new[]{"strokeLineJoin","stroke-linejoin"}}) if(element.HasAttribute(pair[0],ns)) writer.WriteAttributeString(pair[1],element.GetAttribute(pair[0],ns));
                     if(element.GetAttribute("fillType",ns)=="evenOdd") writer.WriteAttributeString("fill-rule","evenodd");
                     writer.WriteEndElement();
+                } else if(element.LocalName=="clip-path") {
+                    if(++clipId>64) throw new IOException("El vector Android contiene demasiados recortes.");
+                    string id="clip-"+clipId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    writer.WriteStartElement("defs");
+                    writer.WriteStartElement("clipPath");
+                    writer.WriteAttributeString("id",id);
+                    writer.WriteStartElement("path");
+                    writer.WriteAttributeString("d",element.GetAttribute("pathData",ns));
+                    if(element.GetAttribute("fillType",ns)=="evenOdd") writer.WriteAttributeString("clip-rule","evenodd");
+                    writer.WriteEndElement();
+                    writer.WriteEndElement();
+                    writer.WriteEndElement();
+                    writer.WriteStartElement("g");
+                    writer.WriteAttributeString("clip-path","url(#"+id+")");
+                    openClips++;
                 } else throw new IOException("Este vector Android contiene elementos aún no compatibles: "+element.LocalName);
             }
+            while(openClips-->0) writer.WriteEndElement();
+        }
+
+        static double ParseAndroidNumber(XmlElement element, string name, double fallback)
+        {
+            string raw = element.GetAttribute(name, AndroidNamespace);
+            if (string.IsNullOrEmpty(raw)) return fallback;
+            double value;
+            if (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value) ||
+                double.IsNaN(value) || double.IsInfinity(value))
+                throw new IOException("El vector Android contiene una transformación no válida.");
+            return value;
+        }
+
+        static void WriteAndroidPaint(XmlElement element,XmlWriter writer,string paint)
+        {
+            var culture=System.Globalization.CultureInfo.InvariantCulture;
+            string color=element.GetAttribute(paint+"Color",AndroidNamespace);
+            string alpha=element.GetAttribute(paint+"Alpha",AndroidNamespace);
+            double opacity=1;
+            if(alpha!="" && (!double.TryParse(alpha,System.Globalization.NumberStyles.Float,culture,out opacity) ||
+                !(opacity>=0 && opacity<=1))) throw new IOException("El vector Android contiene una opacidad no válida.");
+            if(color=="") color="none";
+            else if(color[0]=='#') {
+                string hex=color.Substring(1);
+                uint parsed;
+                if ((hex.Length!=3 && hex.Length!=4 && hex.Length!=6 && hex.Length!=8) ||
+                    !uint.TryParse(hex,System.Globalization.NumberStyles.AllowHexSpecifier,culture,out parsed))
+                    throw new IOException("El vector Android contiene un color no válido.");
+                if(hex.Length==4 || hex.Length==8) {
+                    int rgbDigits=hex.Length==4 ? 3 : 6;
+                    opacity*=(parsed>>(rgbDigits*4))/(hex.Length==4 ? 15.0 : 255.0);
+                    color="#"+hex.Substring(hex.Length-rgbDigits);
+                }
+            } else if(!Regex.IsMatch(color,@"\A[a-zA-Z]+\z")) {
+                throw new IOException("El vector usa colores no compatibles de Android.");
+            }
+            writer.WriteAttributeString(paint,color);
+            if(opacity!=1) writer.WriteAttributeString(paint+"-opacity",opacity.ToString(culture));
         }
 
     }

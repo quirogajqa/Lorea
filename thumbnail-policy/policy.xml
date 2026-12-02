@@ -3,7 +3,9 @@
 <policymap>
   <policy domain="delegate" rights="none" pattern="*"/>
   <policy domain="filter" rights="none" pattern="*"/>
-  <policy domain="coder" rights="none" pattern="{HTTP,HTTPS,FTP,URL,EPHEMERAL,MSL,MVG,PS,PS2,PS3,EPS,EPS2,EPS3,EPSF,EPSI,EPT,PDF,PDFA,AI,XPS,TXT,LABEL,CAPTION,PANGO,VID,SVG,SVGZ,MSVG}"/>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{JPEG,JPG,JPE,JFIF,BMP,BMP2,BMP3,DIB,GIF,TIFF,TIFF64,WEBP,HEIC,HEIF,AVIF,RSVG,DNG,CR2,CR3,CRW,NEF,NRW,ARW,SR2,SRF,ORF,RW2,RAF,PEF,PTX,SRW,3FR,FFF,IIQ,KDC,DCR,MRW,MOS,MEF,ERF,X3F,RWL,RAW,PSD,PSB,ICO,ICON,CUR,TGA,PCX,DDS,EXR,HDR,JP2,J2K,J2C,JXL,JNG,MNG,PBM,PGM,PPM,PNM,PAM,PFM,QOI,SGI,RGB,RGBA,RAS,SUN,XBM,XPM,XCF,FITS,FIT,FTS,WBMP,APNG,PNG8,PNG24,PNG32,PNG48,PNG64}"/>
+  <policy domain="coder" rights="read | write" pattern="PNG"/>
   <policy domain="path" rights="none" pattern="@*"/>
   <policy domain="path" rights="none" pattern="|*"/>
   <policy domain="system" name="symlink" rights="none" pattern="follow"/>

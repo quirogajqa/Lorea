@@ -38,14 +38,15 @@ namespace Piccasa
             if(gifSurface!=null) { gifSurface.Dispose(); gifSurface=null; }
             gifBitmap=null;
         }
+        const long MaxGifBytes = 64L * 1024 * 1024;
         internal async void Start(string path)
         {
             Stop();
             if(!string.Equals(Path.GetExtension(path),".gif",StringComparison.OrdinalIgnoreCase)) return;
             int generation=gifGeneration;
             try {
-                byte[] bytes=await Task.Run(()=>File.ReadAllBytes(path));
-                if(generation!=gifGeneration) return;
+                byte[] bytes=await Task.Run(()=>new FileInfo(path).Length>MaxGifBytes ? null : File.ReadAllBytes(path));
+                if(bytes==null || generation!=gifGeneration) return;
                 gifStream=new MemoryStream(bytes);
                 gifImage=System.Drawing.Image.FromStream(gifStream);
                 gifFrameCount=gifImage.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time);

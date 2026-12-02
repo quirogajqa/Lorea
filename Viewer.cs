@@ -36,9 +36,13 @@ namespace Piccasa
         readonly StackPanel thumbnails = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         int thumbnailGeneration;
         CancellationTokenSource thumbnailLoad, photoLoad;
+        CancellationTokenSource folderLoad;
+        string pendingPath;
+        IntPtr pendingExplorer;
         string[] pendingFiles;
         int pendingIndex;
         bool closed;
+        bool currentInvalid;
         readonly ScaleTransform scale = new ScaleTransform(1,1);
         readonly TranslateTransform offset = new TranslateTransform();
         double zoomTarget = 1;
@@ -48,11 +52,13 @@ namespace Piccasa
         readonly DispatcherTimer zoomBadgeTimer = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(900) };
         string[] files = new string[0];
         int index;
-        class PhotoView { public double Zoom, X, Y, Angle; }
+        class PhotoView { public double Zoom, X, Y, Angle; public bool PixelExact; }
+        bool pixelExact;
         Dictionary<string, PhotoView> photoViews = new Dictionary<string, PhotoView>(StringComparer.OrdinalIgnoreCase);
         class CachedPhoto { public BitmapSource Bitmap; public int Width; public long Stamp, Used; public bool Invalid; }
         const long ImageCacheBudget=128L*1024*1024;
-        bool prefetchBusy, detailBusy;
+        bool prefetchBusy, detailRequested;
+        CancellationTokenSource detailLoad;
         readonly DispatcherTimer detailTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(200) };
         Dictionary<string,CachedPhoto> imageCache = new Dictionary<string,CachedPhoto>(StringComparer.OrdinalIgnoreCase);
         Dictionary<string,BitmapImage> thumbnailCache = new Dictionary<string,BitmapImage>(StringComparer.OrdinalIgnoreCase);
@@ -75,7 +81,10 @@ namespace Piccasa
             var app = new Application();
             Task.Run(delegate { CleanConversionCache(); Updates.CleanOldInstallers(); });
             var viewer = new Viewer();
-            if (args.Length > 0) viewer.Loaded += delegate { viewer.LoadPath(args[0]); };
+            if (args.Length > 0) {
+                IntPtr explorer=ExplorerFolderOrder.GetForegroundWindow();
+                viewer.Loaded += delegate { viewer.LoadPath(args[0],explorer); };
+            }
             app.Run(viewer);
         }
 
@@ -101,7 +110,7 @@ namespace Piccasa
                 Width = Math.Min(760, SystemParameters.WorkArea.Width * .8);
                 Height = Math.Min(720, SystemParameters.WorkArea.Height * .9);
                 MinWidth = 420; MinHeight = 300;
-                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                WindowStartupLocation = targetMonitor==IntPtr.Zero ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
             }
             SourceInitialized += delegate {
                 // Place the native window on its destination monitor before maximizing it.
@@ -110,13 +119,17 @@ namespace Piccasa
                     var monitor=new MonitorInfo { Size=Marshal.SizeOf(typeof(MonitorInfo)) };
                     if(GetMonitorInfo(targetMonitor,ref monitor)) {
                         var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                        NativeRect initial;
-                        if(GetWindowRect(handle,out initial)) {
-                            int width=Math.Min(initial.Right-initial.Left,(int)((monitor.Work.Right-monitor.Work.Left)*.8));
-                            int height=Math.Min(initial.Bottom-initial.Top,(int)((monitor.Work.Bottom-monitor.Work.Top)*.9));
+                        SetWindowPos(handle,IntPtr.Zero,monitor.Work.Left,monitor.Work.Top,0,0,0x15);
+                        if(windowed) {
+                            double dpi=VisualTreeHelper.GetDpi(this).DpiScaleX;
+                            try {
+                                uint targetDpi=GetDpiForWindow(handle);
+                                if(targetDpi!=0) dpi=targetDpi/96.0;
+                            } catch (EntryPointNotFoundException) { }
+                            int width=Math.Min((int)Math.Round(760*dpi),(int)((monitor.Work.Right-monitor.Work.Left)*.8));
+                            int height=Math.Min((int)Math.Round(720*dpi),(int)((monitor.Work.Bottom-monitor.Work.Top)*.9));
                             int x=monitor.Work.Left+(monitor.Work.Right-monitor.Work.Left-width)/2;
                             int y=monitor.Work.Top+(monitor.Work.Bottom-monitor.Work.Top-height)/2;
-                            WindowStartupLocation=WindowStartupLocation.Manual;
                             SetWindowPos(handle,IntPtr.Zero,x,y,width,height,0x14);
                         }
                     }
@@ -143,11 +156,7 @@ namespace Piccasa
             copyPhoto.Click += delegate { CopyPhoto(); };
             photoMenu.Items.Add(copyPhoto);
             photo.ContextMenu = photoMenu;
-            photo.ContextMenuOpening += delegate(object sender, ContextMenuEventArgs e) {
-                CachedPhoto cached;
-                e.Handled = files.Length == 0 || photo.Source == null ||
-                    (imageCache.TryGetValue(files[index], out cached) && cached.Invalid);
-            };
+            photo.ContextMenuOpening += delegate(object sender, ContextMenuEventArgs e) { e.Handled = !CanCopyPhoto(); };
             photoArea.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 // Image occupies a layout rectangle larger than its Uniform-rendered bitmap.
                 // Test the actual visible bitmap, including the current pan and zoom.
@@ -164,8 +173,7 @@ namespace Piccasa
                             else Reset();
                         } else {
                             anchor = e.GetPosition(this);
-                            dragging = true;
-                            photo.CaptureMouse();
+                            dragging = photo.CaptureMouse();
                         }
                         return;
                     }
@@ -192,6 +200,7 @@ namespace Piccasa
                 VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent,
                 Visibility = windowed ? Visibility.Collapsed : Visibility.Visible, Child = closeButton
             };
+            System.Windows.Automation.AutomationProperties.SetName(closeButton,"Cerrar visor");
             closeButton.Click += delegate { Close(); };
             root.Children.Add(closeArea);
             zoomBadge.Child=zoomLabel;
@@ -229,9 +238,10 @@ namespace Piccasa
             Loaded += delegate { RestorePhotoView(); if(files.Length>0) { gifPlayer.Start(files[index]); RefreshThumbnails(); } controlsTimer.Start(); };
             Closed += delegate {
                 closed=true;
+                CancelFolderLoad();
                 if(photoLoad!=null) photoLoad.Cancel();
                 CancelThumbnails();
-                detailTimer.Stop(); gifPlayer.Stop(); controlsTimer.Stop(); HideZoomBadge(); slideshowTimer.Stop();
+                CancelZoomDetail(); gifPlayer.Stop(); controlsTimer.Stop(); HideZoomBadge(); slideshowTimer.Stop();
             };
             dock.Children.Add(caption);
             var strip = new ScrollViewer { Content = thumbnails, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Height = 30 };
@@ -242,32 +252,31 @@ namespace Piccasa
             dock.Children.Add(toolbar);
             var open=AddButton(bar,"Abrir",delegate { Open(); });
             open.ToolTip="Abrir archivo (Ctrl+O)"; open.Margin=new Thickness(0,0,10,0);
-            AddButton(bar,"+", delegate { Zoom(1.2); }).ToolTip="Acercar";
-            AddButton(bar,"−", delegate { Zoom(1/1.2); }).ToolTip="Alejar";
-            AddButton(bar,"1:1", delegate { OriginalSize(); }).ToolTip="Tamaño original";
-            var fitButton=AddButton(bar,"fit", Reset);
+            AddButton(bar,"+", delegate { Zoom(1.2); },"Acercar").ToolTip="Acercar (+)";
+            AddButton(bar,"−", delegate { Zoom(1/1.2); },"Alejar").ToolTip="Alejar (−)";
+            AddButton(bar,"1:1", OriginalSize,"Tamaño original").ToolTip="Tamaño original";
+            var fitButton=AddButton(bar,"fit", Reset,"Ajustar imagen a la pantalla");
             fitButton.ToolTip="Ajustar imagen a la pantalla (Inicio o 0)";
-            System.Windows.Automation.AutomationProperties.SetName(fitButton,"Ajustar imagen a la pantalla");
-            var back=AddButton(bar,"◀", delegate { Navigate(-1); });
+            var back=AddButton(bar,"◀", delegate { Navigate(-1); },"Foto anterior");
             back.Margin=new Thickness(14,0,2,0); back.ToolTip="Foto anterior";
-            playButton=AddButton(bar,"▶", delegate { SetPlaying(!slideshowTimer.IsEnabled); });
+            playButton=AddButton(bar,"▶", delegate { SetPlaying(!slideshowTimer.IsEnabled); },"Reproducir presentación");
             playButton.Width=36; playButton.Height=36;
             playButton.Content=PlayIcon(false);
             playButton.Background=new LinearGradientBrush(Color.FromRgb(245,245,245),Color.FromRgb(140,140,140),90);
             playButton.Foreground=new SolidColorBrush(Color.FromRgb(40,40,40));
             playButton.BorderBrush=Brushes.Silver;
             playButton.Template=MakeButtonTemplate(18);
-            playButton.ToolTip="Reproducir / Pausar";
+            playButton.ToolTip="Reproducir / Pausar (Espacio)";
             slideshowTimer.Tick += delegate {
-                if(photoMenu.IsOpen || photoLoad!=null) return;
+                if(photoMenu.IsOpen || photoLoad!=null || folderLoad!=null) return;
                 if(files.Length<2) { SetPlaying(false); return; }
                 try { Navigate(1,true); }
                 catch(Exception ex) { SetPlaying(false); ShowError(ex); }
             };
-            AddButton(bar,"▶", delegate { Navigate(1); }).ToolTip="Foto siguiente";
-            var rotateLeft=AddButton(bar,"↶", delegate { RotatePhoto(-90); });
+            AddButton(bar,"▶", delegate { Navigate(1); },"Foto siguiente").ToolTip="Foto siguiente";
+            var rotateLeft=AddButton(bar,"↶", delegate { RotatePhoto(-90); },"Girar a la izquierda");
             rotateLeft.Margin=new Thickness(14,0,2,0); rotateLeft.ToolTip="Girar a la izquierda (solo vista)";
-            AddButton(bar,"↷", delegate { RotatePhoto(90); }).ToolTip="Girar a la derecha (solo vista)";
+            AddButton(bar,"↷", delegate { RotatePhoto(90); },"Girar a la derecha").ToolTip="Girar a la derecha (solo vista)";
             var checkUpdates = AddButton(bar, "Actualizaciones", OpenUpdates);
             checkUpdates.Margin = new Thickness(6,0,2,0);
             var themeMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
@@ -289,10 +298,9 @@ namespace Piccasa
                 foreach (MenuItem item in themeMenu.Items) item.IsChecked = (ViewerTheme.Preference)item.Tag == themePreference;
                 ViewerTheme.ApplyMenu(themeMenu, darkTheme);
                 themeMenu.IsOpen = true;
-            });
+            }, "Tema de Lorea");
             themeMenu.PlacementTarget = themeButton;
             themeButton.ToolTip = "Tema de Lorea";
-            System.Windows.Automation.AutomationProperties.SetName(themeButton, "Tema de Lorea");
             ApplyTheme();
             SourceInitialized += delegate {
                 var source = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this);
@@ -301,6 +309,8 @@ namespace Piccasa
             };
             caption.Text = "Abre una foto o arrástrala aquí";
             KeyDown += OnKey;
+            photo.SizeChanged += delegate { if(pixelExact) ApplyOriginalSize(); };
+            DpiChanged += delegate { Dispatcher.BeginInvoke(new Action(() => { if(pixelExact && !closed) ApplyOriginalSize(); })); };
             MouseWheel += delegate(object s, MouseWheelEventArgs e) { Zoom(e.Delta > 0 ? 1.2 : 1/1.2); };
             photo.MouseMove += delegate(object s, MouseEventArgs e) {
                 if (!dragging) return;
@@ -308,6 +318,7 @@ namespace Piccasa
                 offset.X += next.X-anchor.X; offset.Y += next.Y-anchor.Y; anchor=next;
             };
             photo.MouseLeftButtonUp += delegate { dragging=false; photo.ReleaseMouseCapture(); };
+            photo.LostMouseCapture += delegate { dragging=false; };
             Drop += delegate(object s, DragEventArgs e) {
                 var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (paths != null && paths.Length > 0) LoadPath(paths[0]);
@@ -337,6 +348,7 @@ namespace Piccasa
             next.files = files;
             next.index = index;
             next.photo.Source = photo.Source;
+            next.currentInvalid = currentInvalid;
             next.originalPixelWidth = originalPixelWidth;
             next.caption.Text = caption.Text;
             next.Title = Title;
@@ -349,7 +361,8 @@ namespace Piccasa
                 next.AttachUpdates(window);
             }
             next.SetPlaying(slideshowTimer.IsEnabled);
-            if (photoLoad!=null) next.ShowImage(pendingFiles,pendingIndex);
+            if (folderLoad!=null) next.LoadPath(pendingPath,pendingExplorer);
+            else if (photoLoad!=null) next.ShowImage(pendingFiles,pendingIndex);
             Application.Current.MainWindow = next;
             Close();
         }
@@ -358,13 +371,14 @@ namespace Piccasa
         [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size;public NativeRect Monitor,Work;public uint Flags; }
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
         [DllImport("user32.dll",CharSet=CharSet.Auto)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window,out NativeRect rectangle);
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
 
-        Button AddButton(Panel panel, string text, Action action)
+        Button AddButton(Panel panel, string text, Action action, string accessibleName=null)
         {
             var button = new Button { Content=ControlIcon(text), FontFamily=new FontFamily("Segoe UI"), FontSize=11, MinWidth=28, Height=25, VerticalAlignment=VerticalAlignment.Center, Focusable=false, Cursor=Cursors.Hand, Margin=new Thickness(2,0,2,0), Padding=new Thickness(6,0,6,0), Background=new LinearGradientBrush(Color.FromRgb(64,64,64),Color.FromRgb(39,39,39),90), Foreground=Brushes.WhiteSmoke, BorderBrush=new SolidColorBrush(Color.FromRgb(105,105,105)), BorderThickness=new Thickness(1), Template=MakeButtonTemplate(8) };
             button.Click += delegate { action(); };
+            System.Windows.Automation.AutomationProperties.SetName(button,accessibleName ?? text);
             panel.Children.Add(button);
             return button;
         }
@@ -383,7 +397,6 @@ namespace Piccasa
                 case "Ⅱ": geometry="M 4,2 L 6,2 L 6,14 L 4,14 Z M 10,2 L 12,2 L 12,14 L 10,14 Z"; filled=true; break;
                 case "↶": geometry="M 4,5 A 6,6 0 1 1 3,11 M 4,1 L 4,5 L 0,5"; break;
                 case "↷": geometry="M 12,5 A 6,6 0 1 0 13,11 M 12,1 L 12,5 L 16,5"; break;
-                case "☆": case "★": geometry="M 8,1 L 10,5.5 L 15,6 L 11.3,9.5 L 12.3,15 L 8,12.3 L 3.7,15 L 4.7,9.5 L 1,6 L 6,5.5 Z"; filled=name=="★"; break;
             }
             if(geometry==null) return name;
             var path=new System.Windows.Shapes.Path { Data=Geometry.Parse(geometry), Width=14, Height=14, Stretch=Stretch.Uniform, StrokeThickness=1.5, StrokeStartLineCap=PenLineCap.Round, StrokeEndLineCap=PenLineCap.Round, StrokeLineJoin=PenLineJoin.Round };
@@ -404,12 +417,22 @@ namespace Piccasa
         }
         void OriginalSize() {
             Reset();
-            if(photo.Source==null || originalPixelWidth<=0) return;
-            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
-            if(fit<=0) return;
-            zoomTarget=originalPixelWidth/(photo.Source.Width*fit);
+            pixelExact=photo.Source!=null && originalPixelWidth>0;
+            ApplyOriginalSize();
+        }
+        void ApplyOriginalSize() {
+            if(!pixelExact) return;
+            double pixels=PhotoPixelsPerZoom();
+            if(pixels<=0) return;
+            zoomTarget=originalPixelWidth/pixels;
             scale.ScaleX=scale.ScaleY=zoomTarget;
-            detailTimer.Stop();detailTimer.Start();
+            QueueZoomDetail();
+        }
+        double PhotoPixelsPerZoom()
+        {
+            if(photo.Source==null || photo.Source.Width<=0 || photo.Source.Height<=0) return 0;
+            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
+            return photo.Source.Width*fit*VisualTreeHelper.GetDpi(photo).DpiScaleX;
         }
         void RotatePhoto(double angle) {
             if(photo.Source==null) return;
@@ -422,6 +445,8 @@ namespace Piccasa
             slideshowTimer.Stop();
             if(playing && files.Length>1) slideshowTimer.Start();
             playButton.Content=PlayIcon(slideshowTimer.IsEnabled);
+            System.Windows.Automation.AutomationProperties.SetName(playButton,
+                slideshowTimer.IsEnabled ? "Pausar presentación" : "Reproducir presentación");
         }
 
         void Open()
@@ -440,7 +465,7 @@ namespace Piccasa
             if(!File.Exists(codec)) throw new IOException("Falta la carpeta codecs junto al visor.");
             bool svg=extension==".svg" || extension==".svgz";
             string key;
-            using(var hash=SHA256.Create()) key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes((thumbnail ? "thumb160:" : "v4:")+path+File.GetLastWriteTimeUtc(path).Ticks))).Replace("-","");
+            using(var hash=SHA256.Create()) key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes((thumbnail ? "v5:thumb160:" : "v5:")+path+File.GetLastWriteTimeUtc(path).Ticks))).Replace("-","");
             string folder=Path.Combine(Path.GetTempPath(),ConversionCacheName);
             Directory.CreateDirectory(folder);
             string output=Path.Combine(folder,key+".png");
@@ -480,7 +505,7 @@ namespace Piccasa
                                 if(timer.ElapsedMilliseconds>=35000) throw new IOException("La imagen tardó demasiado en decodificarse.");
                             }
                         } finally {
-                            if(!process.HasExited) { process.Kill(); process.WaitForExit(); }
+                            ImageDecoding.StopDecoder(process);
                         }
                         if(process.ExitCode!=0 || !File.Exists(temporary)) throw new IOException("No se pudo abrir «"+Path.GetFileName(path)+"». El archivo puede estar dañado o contener una variante no compatible.");
                     }
@@ -488,8 +513,7 @@ namespace Piccasa
                     try { File.Move(temporary,output); }
                     catch(IOException) { if(!File.Exists(output)) throw; }
                 } finally {
-                    foreach (string file in new[] { staged, normalized, temporary }) File.Delete(file);
-                    Directory.Delete(work);
+                    ImageDecoding.CleanWorkDirectory(work);
                 }
             } finally {
                 if(entered) gate.Signal.Release();
@@ -504,6 +528,7 @@ namespace Piccasa
         {
             CleanConversionCache(ConversionCacheName);
             CleanConversionCache("Piccasa-image-cache");
+            ImageDecoding.CleanOldWorkDirectories(Path.GetTempPath(),"Lorea-thumb-");
         }
 
         static void CleanConversionCache(string directoryName)
@@ -511,6 +536,7 @@ namespace Piccasa
             try {
                 var folder=new DirectoryInfo(Path.Combine(Path.GetTempPath(),directoryName));
                 if(!folder.Exists || (folder.Attributes&FileAttributes.ReparsePoint)!=0) return;
+                ImageDecoding.CleanOldWorkDirectories(folder.FullName,"Lorea-decode-");
                 var entries=folder.GetFiles("*.png").OrderByDescending(x=>x.LastWriteTimeUtc);
                 long retained=0;
                 foreach(var file in entries) {
@@ -525,23 +551,53 @@ namespace Piccasa
             } catch { /* Cache housekeeping must never prevent launching the viewer. */ }
         }
 
-        void LoadPath(string path)
+        void CancelFolderLoad()
         {
+            var request=folderLoad;
+            folderLoad=null;
+            pendingPath=null;
+            if(request!=null) request.Cancel();
+        }
+
+        async void LoadPath(string path, IntPtr preferredWindow=default(IntPtr))
+        {
+            CancelFolderLoad();
+            if(photoLoad!=null) photoLoad.Cancel();
+            CancelZoomDetail();
+            var request=new CancellationTokenSource();
+            folderLoad=request;
+            pendingPath=path;
+            pendingExplorer=preferredWindow==IntPtr.Zero ? ExplorerFolderOrder.GetForegroundWindow() : preferredWindow;
             try {
                 path=Path.GetFullPath(path);
-                if (!File.Exists(path)) throw new IOException("El archivo no existe o no está disponible.");
                 string directory=Path.GetDirectoryName(path);
-                var candidates=ExplorerFolderOrder.Sort(directory,
-                    Directory.GetFiles(directory).Where(p => extensions.Contains(Path.GetExtension(p).ToLowerInvariant())));
+                caption.Text="Abriendo "+Path.GetFileName(path)+"…";
+                var candidates=await ExplorerFolderOrder.ReadAsync(directory,
+                    p => extensions.Contains(Path.GetExtension(p).ToLowerInvariant()),pendingExplorer,request.Token);
+                if(closed || folderLoad!=request) return;
                 int selected=Array.FindIndex(candidates,p => string.Equals(p,path,StringComparison.OrdinalIgnoreCase));
-                if (selected < 0) throw new IOException("Formato de imagen no compatible. PDF y videos no se admiten.");
+                if (selected<0) throw new IOException(extensions.Contains(Path.GetExtension(path).ToLowerInvariant()) ?
+                    "El archivo no existe o no está disponible." : "Formato de imagen no compatible. PDF y videos no se admiten.");
+                folderLoad=null;
+                pendingPath=null;
                 ShowImage(candidates,selected);
-            } catch (Exception ex) { ShowError(ex); }
+            } catch (Exception ex) {
+                if(!closed && folderLoad==request) {
+                    caption.Text=files.Length==0 ? "Abre una foto o arrástrala aquí" :
+                        Path.GetFileName(files[index])+"   "+(index+1)+" / "+files.Length;
+                    ShowError(ex);
+                }
+            } finally {
+                if(folderLoad==request) { folderLoad=null; pendingPath=null; }
+                request.Dispose();
+            }
         }
 
         async void ShowImage(string[] candidates, int selected, bool fade=false)
         {
             if (closed) return;
+            CancelFolderLoad();
+            CancelZoomDetail();
             if (photoLoad!=null) photoLoad.Cancel();
             var request=new CancellationTokenSource();
             photoLoad=request;
@@ -588,6 +644,7 @@ namespace Piccasa
             previousPhoto.LayoutTransform=photo.LayoutTransform.CloneCurrentValue();
             previousPhoto.Opacity=1;
             originalPixelWidth=cached.Width;
+            currentInvalid=cached.Invalid;
             photo.Source=cached.Bitmap; files=candidates; index=selected;
             if (IsLoaded) { UpdateLayout(); RestorePhotoView(); }
             else Reset();
@@ -602,7 +659,7 @@ namespace Piccasa
             caption.ToolTip=Path.GetFileName(files[index]);
             Title=Path.GetFileName(files[index])+" — Visor de fotos Lorea";
             RefreshThumbnails();
-            if(IsLoaded) { gifPlayer.Start(files[index]); PrefetchNeighbors(); detailTimer.Stop(); detailTimer.Start(); }
+            if(IsLoaded) { gifPlayer.Start(files[index]); PrefetchNeighbors(); QueueZoomDetail(); }
         }
 
         static CachedPhoto ReadPhoto(string path,int desiredWidth,CancellationToken cancellation=default(CancellationToken))
@@ -638,12 +695,13 @@ namespace Piccasa
                 foreach(int direction in new[]{1,-1}) {
                     string path=snapshot[(selected+direction+snapshot.Length)%snapshot.Length];
                     if(!nativeExtensions.Contains(Path.GetExtension(path).ToLowerInvariant())) continue;
-                    CachedPhoto cached;
-                    if(imageCache.TryGetValue(path,out cached) && cached.Stamp==File.GetLastWriteTimeUtc(path).Ticks) continue;
+                    CachedPhoto previous;
+                    imageCache.TryGetValue(path,out previous);
                     try {
-                        cached=await Task.Run(()=>ReadPhoto(path,1920));
+                        var cached=await Task.Run(()=>previous!=null && previous.Stamp==File.GetLastWriteTimeUtc(path).Ticks
+                            ? previous : ReadPhoto(path,1920));
                         if(closed || snapshot!=files || selected!=index) return;
-                        StorePhoto(path,cached);
+                        if(cached!=previous) StorePhoto(path,cached);
                     } catch { /* Invalid neighbors are handled when displayed. */ }
                 }
             } finally {
@@ -651,25 +709,52 @@ namespace Piccasa
                 if(!closed && IsLoaded && (snapshot!=files || selected!=index)) PrefetchNeighbors();
             }
         }
+        void QueueZoomDetail()
+        {
+            detailTimer.Stop();
+            detailTimer.Start();
+        }
+
+        void CancelZoomDetail()
+        {
+            detailTimer.Stop();
+            detailRequested=false;
+            var request=detailLoad;
+            detailLoad=null;
+            if(request!=null) request.Cancel();
+        }
+
         async void LoadZoomDetail()
         {
-            if(detailBusy || files.Length==0 || gifPlayer.IsOpen || photo.Source==null) return;
+            if(closed || photoLoad!=null || files.Length==0 || currentInvalid || gifPlayer.IsOpen || photo.Source==null) return;
+            if(detailLoad!=null) {
+                detailRequested=true;
+                return;
+            }
             string path=files[index];CachedPhoto cached;
             if(!imageCache.TryGetValue(path,out cached) || cached.Invalid) return;
-            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
-            var dpi=PresentationSource.FromVisual(this);
-            double density=dpi==null ? 1 : dpi.CompositionTarget.TransformToDevice.M11;
-            int needed=(int)Math.Min(cached.Width,Math.Max(1,photo.Source.Width*fit*zoomTarget*density));
+            int needed=(int)Math.Min(cached.Width,Math.Max(1,PhotoPixelsPerZoom()*zoomTarget));
             int maxWidth=(int)Math.Max(1,Math.Min(cached.Width,Math.Sqrt(24000000.0*cached.Bitmap.PixelWidth/cached.Bitmap.PixelHeight)));
             needed=Math.Min(needed,maxWidth);
             if(needed<=cached.Bitmap.PixelWidth*1.15) return;
-            detailBusy=true;
+            var request=new CancellationTokenSource();
+            detailLoad=request;
+            var cancellation=request.Token;
             try {
-                var detail=await Task.Run(()=>ReadPhoto(path,needed));
-                if(closed || photoLoad!=null || !IsLoaded || files.Length==0 || !string.Equals(files[index],path,StringComparison.OrdinalIgnoreCase)) return;
+                var detail=await Task.Run(()=>ReadPhoto(path,needed,cancellation),cancellation);
+                if(detailLoad!=request || closed || photoLoad!=null || !IsLoaded || gifPlayer.IsOpen) return;
                 StorePhoto(path,detail);photo.Source=detail.Bitmap;
             } catch { /* Retain the available preview if the detail decode fails. */ }
-            finally { detailBusy=false; }
+            finally {
+                if(detailLoad==request) {
+                    detailLoad=null;
+                    if(detailRequested) {
+                        detailRequested=false;
+                        QueueZoomDetail();
+                    }
+                }
+                request.Dispose();
+            }
         }
 
         static BitmapSource InvalidImage()
@@ -756,10 +841,15 @@ namespace Piccasa
             ShowImage(candidates,(start+step+candidates.Length)%candidates.Length,fade);
         }
 
+        bool CanCopyPhoto()
+        {
+            return !currentInvalid && files.Length>0 && photo.Source is BitmapSource;
+        }
+
         void CopyPhoto()
         {
-            var bitmap = photo.Source as BitmapSource;
-            if (bitmap == null) return;
+            if (!CanCopyPhoto()) return;
+            var bitmap = (BitmapSource)photo.Source;
             try { Clipboard.SetImage(bitmap); }
             catch (ExternalException ex) {
                 MessageBox.Show(this, ex.Message, "No se pudo copiar la foto", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -811,7 +901,7 @@ namespace Piccasa
 
         void DeletePhoto()
         {
-            if (files.Length == 0 || photoLoad != null) return;
+            if (files.Length == 0 || photoLoad != null || folderLoad != null) return;
             string path = files[index];
             SetPlaying(false);
             if (MessageBox.Show(this, "¿Quieres enviar «" + Path.GetFileName(path) + "» a la Papelera de reciclaje?",
@@ -835,7 +925,7 @@ namespace Piccasa
             CancelThumbnails();
             thumbnails.Children.Clear();
             photoViews.Remove(path);
-            detailTimer.Stop();
+            CancelZoomDetail();
             gifPlayer.Stop();
             previousPhoto.BeginAnimation(UIElement.OpacityProperty,null);
             photo.BeginAnimation(UIElement.OpacityProperty,null);
@@ -856,6 +946,8 @@ namespace Piccasa
             Title = "Lorea — Visor";
         }
         void Reset() {
+            CancelZoomDetail();
+            pixelExact=false;
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
             zoomTarget=1; scale.ScaleX=scale.ScaleY=1; offset.X=offset.Y=0;
@@ -864,18 +956,20 @@ namespace Piccasa
         void ResetOpeningSize()
         {
             Reset();
-            if (photo.Source==null || originalPixelWidth<=0 || photo.ActualWidth<=0 || photo.ActualHeight<=0) return;
-            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
-            if (fit<=0) return;
+            double pixels=PhotoPixelsPerZoom();
+            if (pixels<=0 || originalPixelWidth<=0) return;
             // Do not enlarge small originals; keep large images fitted to the viewport.
-            zoomTarget=Math.Min(1,originalPixelWidth/(photo.Source.Width*fit));
+            zoomTarget=Math.Min(1,originalPixelWidth/pixels);
             scale.ScaleX=scale.ScaleY=zoomTarget;
         }
         void SavePhotoView()
         {
             if (photo.Source==null || files.Length==0) return;
             var rotation=photo.LayoutTransform as RotateTransform;
-            photoViews[files[index]]=new PhotoView { Zoom=scale.ScaleX, X=offset.X, Y=offset.Y, Angle=rotation==null ? 0 : rotation.Angle };
+            photoViews[files[index]]=new PhotoView {
+                Zoom=zoomTarget, X=offset.X/Math.Max(1,photo.ActualWidth), Y=offset.Y/Math.Max(1,photo.ActualHeight),
+                Angle=rotation==null ? 0 : rotation.Angle, PixelExact=pixelExact
+            };
         }
         void RestorePhotoView()
         {
@@ -888,10 +982,13 @@ namespace Piccasa
             photo.LayoutTransform=new RotateTransform(saved.Angle);
             zoomTarget=saved.Zoom;
             scale.ScaleX=scale.ScaleY=saved.Zoom;
-            offset.X=saved.X; offset.Y=saved.Y;
+            offset.X=saved.X*photo.ActualWidth; offset.Y=saved.Y*photo.ActualHeight;
+            pixelExact=saved.PixelExact;
+            ApplyOriginalSize();
         }
         void Zoom(double factor) {
-            detailTimer.Stop();detailTimer.Start();
+            pixelExact=false;
+            QueueZoomDetail();
             zoomTarget=Math.Max(.1,Math.Min(20,zoomTarget*factor));
             double current=scale.ScaleX;
             var animation=new DoubleAnimation(current,zoomTarget,TimeSpan.FromMilliseconds(320)) {
@@ -915,24 +1012,34 @@ namespace Piccasa
         void UpdateZoomIndicator(object sender, EventArgs e)
         {
             if (zoomBadge.Visibility!=Visibility.Visible || photo.Source==null || originalPixelWidth<=0) return;
-            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
-            double percent=100*photo.Source.Width*fit*scale.ScaleX/originalPixelWidth;
+            double percent=100*PhotoPixelsPerZoom()*scale.ScaleX/originalPixelWidth;
             zoomLabel.Text=Math.Round(percent)+"%";
         }
         void ShowError(Exception ex) { MessageBox.Show(this,ex.Message,"No se pudo abrir la imagen",MessageBoxButton.OK,MessageBoxImage.Information); }
         void OnKey(object sender, KeyEventArgs e)
         {
+            var modifiers=Keyboard.Modifiers;
             if (e.Key==Key.Escape) Close();
             else if (e.Key==Key.Right) Navigate(1);
             else if (e.Key==Key.Left) Navigate(-1);
-            else if (e.Key==Key.Up) { Zoom(1.10); e.Handled=true; }
-            else if (e.Key==Key.Down) { Zoom(1/1.10); e.Handled=true; }
-            else if (e.Key==Key.D0 || e.Key==Key.Home) Reset();
-            else if (e.Key==Key.Delete && Keyboard.Modifiers==ModifierKeys.None) {
-                e.Handled=true;
+            else if (e.Key==Key.Up) Zoom(1.10);
+            else if (e.Key==Key.Down) Zoom(1/1.10);
+            else if (e.Key==Key.D0 || e.Key==Key.NumPad0 || e.Key==Key.Home) Reset();
+            else if ((e.Key==Key.Add || e.Key==Key.OemPlus) &&
+                (modifiers==ModifierKeys.None || modifiers==ModifierKeys.Shift)) Zoom(1.2);
+            else if ((e.Key==Key.Subtract || e.Key==Key.OemMinus) && modifiers==ModifierKeys.None) Zoom(1/1.2);
+            else if (e.Key==Key.Space && modifiers==ModifierKeys.None) {
+                if(!e.IsRepeat) SetPlaying(!slideshowTimer.IsEnabled);
+            }
+            else if (e.Key==Key.Delete && modifiers==ModifierKeys.None) {
                 if(!e.IsRepeat) DeletePhoto();
             }
-            else if (e.Key==Key.O && Keyboard.Modifiers==ModifierKeys.Control) Open();
+            else if (e.Key==Key.O && modifiers==ModifierKeys.Control) Open();
+            else if (e.Key==Key.C && modifiers==ModifierKeys.Control) {
+                if(!e.IsRepeat) CopyPhoto();
+            }
+            else return;
+            e.Handled=true;
         }
     }
 }

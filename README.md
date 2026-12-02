@@ -54,8 +54,9 @@ Durante la sesión, cada foto recuerda su zoom y desplazamiento. Al volver a una
 - Play/Pausa: presentación automática cada 3 segundos con desvanecido de 450 ms. Al llegar al final vuelve a la primera foto; requiere al menos dos fotos.
 - Rueda: zoom. Arrastrar la foto: moverla.
 - Flecha arriba: acercar. Flecha abajo: alejar.
-- El zoom tiene una transición de 320 ms. Cada pulsación o repetición cambia el tamaño un 10%. Un indicador temporal en el centro muestra el porcentaje animado respecto al ancho original de la imagen (en unidades de pantalla de WPF), siguiendo el tamaño visible durante toda la transición.
-- Doble clic sobre la foto: maximizar desde el modo ventana o ajustar la imagen si ya estás en la vista maximizada. Inicio o 0 ajustan la imagen en ambos modos.
+- El zoom tiene una transición de 320 ms. Cada pulsación o repetición cambia el tamaño un 10%. Un indicador temporal en el centro muestra el porcentaje animado respecto al ancho original de la imagen en píxeles del monitor, siguiendo el tamaño visible durante toda la transición.
+- Doble clic sobre la foto: maximizar desde el modo ventana o ajustar la imagen si ya estás en la vista maximizada. **Inicio**, **0** y **0 del teclado numérico** ajustan la imagen en ambos modos.
+- **Ctrl+C** copia la foto. **Espacio** inicia o pausa la presentación. **+** y **−** cambian el zoom.
 - Ctrl+O: abrir. Esc: cerrar.
 - Clic fuera de la foto: pasar del escritorio oscurecido a una ventana normal, que puedes mover, redimensionar, minimizar y maximizar. En modo ventana, el clic en el fondo no cierra el visor.
 - El botón Maximizar de la ventana vuelve al modo inicial sin bordes, con el escritorio oscurecido y la misma foto abierta.
@@ -70,7 +71,7 @@ El icono de luna abre el menú de tema. Lorea sigue el tema de aplicaciones de W
 
 Formatos: JPG/JPEG/JFIF, PNG/APNG, BMP, GIF, TIFF, WebP, HEIC/HEIF, AVIF, SVG/SVGZ, RAW de cámaras (DNG, CR2/CR3, NEF, ARW, RAF, ORF, RW2 y otros), PSD/PSB, ICO/CUR, TGA, PCX, DDS, EXR/HDR, JPEG 2000, JPEG XL, QOI, PNM y otros formatos de imagen. Las variantes concretas de RAW dependen de LibRaw; los archivos `.raw` sin cabecera ni dimensiones pueden no ser decodificables. No admite PDF ni videos. Los GIF se reproducen animados; otras animaciones, archivos multipágina y documentos por capas se muestran como una imagen fija (primer fotograma o imagen compuesta).
 
-El visor y las miniaturas aplican una política restrictiva al decodificador. Para abrir un SVG en Lorea, usa una versión con estilos en línea y sin hojas de estilo, imágenes incrustadas ni referencias a otros archivos. Los degradados definidos dentro del SVG siguen siendo compatibles.
+El visor y las miniaturas solo habilitan los decodificadores de imagen incluidos en la política de Lorea. Los SVG pueden usar estilos en línea y degradados definidos directamente en el archivo. Los SVG con hojas de estilo, imágenes incrustadas, filtros, máscaras, patrones o referencias encadenadas entre recursos pueden requerir exportarse a PNG.
 
 La conversión adicional es local y no modifica originales. La primera apertura puede tardar más; el PNG de lectura queda en `%TEMP%/Lorea-image-cache` y se reutiliza. Al iniciar se limpian los PNG propios de más de 7 días y el exceso sobre 512 MiB. La caché de bitmaps retiene hasta 8 imágenes y 128 MiB estimados (no es un límite de memoria total del proceso). Las fotos vecinas se preparan en segundo plano. La vista inicial usa hasta 1920 píxeles de ancho y el zoom solicita más detalle según el tamaño mostrado y la densidad de pantalla, con límite de 24 megapíxeles por bitmap. Las imágenes mayores pueden no alcanzar resolución original completa. GIF sigue un camino de reproducción separado.
 
