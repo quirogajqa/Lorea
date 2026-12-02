@@ -29,6 +29,8 @@ namespace Piccasa
         readonly DispatcherTimer slideshowTimer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         Button playButton;
         UpdatesWindow updatesWindow;
+        ViewerTheme.Preference themePreference = ViewerTheme.ReadPreference();
+        bool darkTheme;
         readonly DispatcherTimer gifTimer=new DispatcherTimer();
         System.Drawing.Image gifImage;
         MemoryStream gifStream;
@@ -89,7 +91,6 @@ namespace Piccasa
             WindowStyle = windowed ? WindowStyle.SingleBorderWindow : WindowStyle.None;
             ResizeMode = windowed ? ResizeMode.CanResize : ResizeMode.NoResize;
             AllowsTransparency = !windowed;
-            Background = windowed ? new SolidColorBrush(Color.FromRgb(125,125,125)) : new SolidColorBrush(Color.FromArgb(155,0,0,0));
             if (windowed) {
                 Width = Math.Min(760, SystemParameters.WorkArea.Width * .8);
                 Height = Math.Min(720, SystemParameters.WorkArea.Height * .9);
@@ -131,6 +132,7 @@ namespace Piccasa
             photoArea.Children.Add(photo);
             photoArea.Children.Add(previousPhoto);
             var photoMenu = new ContextMenu();
+            photoMenu.Opened += delegate { ViewerTheme.ApplyMenu(photoMenu, darkTheme); };
             var copyPhoto = new MenuItem { Header = "Copiar foto" };
             copyPhoto.Click += delegate { CopyPhoto(); };
             photoMenu.Items.Add(copyPhoto);
@@ -214,7 +216,7 @@ namespace Piccasa
             var strip = new ScrollViewer { Content = thumbnails, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Height = 30 };
             dock.Children.Add(strip);
             strip.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e) { strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta); e.Handled=true; };
-            var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var bar = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             var toolbar = new Border { Child=bar, HorizontalAlignment=HorizontalAlignment.Center, CornerRadius=new CornerRadius(18), Padding=new Thickness(9,3,9,3), Margin=new Thickness(4,2,4,4), Background=new LinearGradientBrush(Color.FromRgb(65,65,65),Color.FromRgb(30,30,30),90), BorderBrush=new SolidColorBrush(Color.FromRgb(95,95,95)), BorderThickness=new Thickness(1) };
             dock.Children.Add(toolbar);
             var open=AddButton(bar,"Abrir",delegate { Open(); });
@@ -246,7 +248,36 @@ namespace Piccasa
             rotateLeft.Margin=new Thickness(14,0,2,0); rotateLeft.ToolTip="Girar a la izquierda (solo vista)";
             AddButton(bar,"↷", delegate { RotatePhoto(90); }).ToolTip="Girar a la derecha (solo vista)";
             var checkUpdates = AddButton(bar, "Actualizaciones", OpenUpdates);
-            checkUpdates.Margin = new Thickness(10,0,2,0);
+            checkUpdates.Margin = new Thickness(6,0,2,0);
+            var themeMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            foreach (var option in new[] { ViewerTheme.Preference.System, ViewerTheme.Preference.Light, ViewerTheme.Preference.Dark }) {
+                var selectedTheme = option;
+                var item = new MenuItem {
+                    Header = option == ViewerTheme.Preference.System ? "Usar tema del sistema" :
+                        option == ViewerTheme.Preference.Dark ? "Oscuro" : "Claro",
+                    IsCheckable = true, Tag = option
+                };
+                item.Click += delegate {
+                    themePreference = selectedTheme;
+                    ViewerTheme.SavePreference(selectedTheme);
+                    ApplyTheme();
+                };
+                themeMenu.Items.Add(item);
+            }
+            var themeButton = AddButton(bar, "theme", delegate {
+                foreach (MenuItem item in themeMenu.Items) item.IsChecked = (ViewerTheme.Preference)item.Tag == themePreference;
+                ViewerTheme.ApplyMenu(themeMenu, darkTheme);
+                themeMenu.IsOpen = true;
+            });
+            themeMenu.PlacementTarget = themeButton;
+            themeButton.ToolTip = "Tema de Lorea";
+            System.Windows.Automation.AutomationProperties.SetName(themeButton, "Tema de Lorea");
+            ApplyTheme();
+            SourceInitialized += delegate {
+                var source = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this);
+                if (source != null) source.AddHook(ThemeWindowMessage);
+                ApplyTheme();
+            };
             caption.Text = "Abre una foto o arrástrala aquí";
             KeyDown += OnKey;
             MouseWheel += delegate(object s, MouseWheelEventArgs e) { Zoom(e.Delta > 0 ? 1.2 : 1/1.2); };
@@ -281,6 +312,8 @@ namespace Piccasa
             // Create a normal native window and retain the loaded image and folder.
             IntPtr monitor=MonitorFromWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle,2);
             var next = new Viewer(useWindow,monitor);
+            next.themePreference = themePreference;
+            next.ApplyTheme();
             next.photoViews = photoViews;
             next.imageCache = imageCache;
             next.thumbnailCache = thumbnailCache;
@@ -318,6 +351,7 @@ namespace Piccasa
             switch(name) {
                 case "close": geometry="M 3,3 L 13,13 M 13,3 L 3,13"; break;
                 case "fit": geometry="M 6,2 L 2,2 L 2,6 M 10,2 L 14,2 L 14,6 M 2,10 L 2,14 L 6,14 M 14,10 L 14,14 L 10,14 M 5,6 L 11,6 L 11,10 L 5,10 Z"; break;
+                case "theme": geometry="M 11,2 C 3,0 0,10 6,13 C 9,15 13,13 14,10 C 7,12 5,5 11,2 Z"; break;
                 case "+": geometry="M 2,8 L 14,8 M 8,2 L 8,14"; break;
                 case "−": geometry="M 2,8 L 14,8"; break;
                 case "◀": geometry="M 12,2 L 3,8 L 12,14 Z"; filled=true; break;
@@ -340,7 +374,7 @@ namespace Piccasa
             if(!paused) icon.RenderTransform=new TranslateTransform(2,0);
             return icon;
         }
-        static ControlTemplate MakeButtonTemplate(int radius)
+        internal static ControlTemplate MakeButtonTemplate(int radius)
         {
             return (ControlTemplate)XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border x:Name='edge' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' CornerRadius='"+radius+"' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='edge' Property='Background' Value='#606060'/><Setter Property='Foreground' Value='White'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='edge' Property='Background' Value='#808080'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
         }
@@ -730,8 +764,28 @@ namespace Piccasa
                 return;
             }
             updatesWindow = new UpdatesWindow(this);
+            updatesWindow.ApplyTheme(darkTheme);
             updatesWindow.Closed += delegate { updatesWindow = null; };
             updatesWindow.Show();
+        }
+
+        IntPtr ThemeWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int settingChange = 0x001A;
+            if (message == settingChange && themePreference == ViewerTheme.Preference.System &&
+                ViewerTheme.IsDark(themePreference) != darkTheme)
+                ApplyTheme();
+            return IntPtr.Zero;
+        }
+
+        void ApplyTheme()
+        {
+            darkTheme = ViewerTheme.IsDark(themePreference);
+            Background = windowed
+                ? (darkTheme ? ViewerTheme.Canvas : ViewerTheme.Brush(125, 125, 125))
+                : new SolidColorBrush(Color.FromArgb(darkTheme ? (byte)216 : (byte)155, 0, 0, 0));
+            if (windowed) ViewerTheme.ApplyTitleBar(this, darkTheme);
+            if (updatesWindow != null) updatesWindow.ApplyTheme(darkTheme);
         }
 
         void DeletePhoto()
@@ -851,6 +905,105 @@ namespace Piccasa
             }
             else if (e.Key==Key.O && Keyboard.Modifiers==ModifierKeys.Control) Open();
         }
+    }
+
+    static class ViewerTheme
+    {
+        internal enum Preference { System, Light, Dark }
+        const string Preferences = @"HKEY_CURRENT_USER\Software\Piccasa\Preferences";
+        const string WindowsTheme = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+        internal static readonly Brush Canvas = Brush(24, 25, 28);
+        internal static readonly Brush Surface = Brush(37, 39, 43);
+        internal static readonly Brush Edge = Brush(80, 83, 90);
+        internal static readonly Brush Ink = Brush(239, 240, 243);
+        internal static readonly Brush Accent = Brush(126, 175, 244);
+
+        internal static Brush Brush(byte red, byte green, byte blue)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+            brush.Freeze();
+            return brush;
+        }
+
+        static int ReadSetting(string key, string name, int fallback)
+        {
+            try { return Registry.GetValue(key, name, fallback) as int? ?? fallback; }
+            catch (System.Security.SecurityException) { return fallback; }
+            catch (UnauthorizedAccessException) { return fallback; }
+            catch (IOException) { return fallback; }
+        }
+
+        internal static Preference ReadPreference()
+        {
+            int value = ReadSetting(Preferences, "ViewerTheme", 0);
+            return value == (int)Preference.Light || value == (int)Preference.Dark
+                ? (Preference)value : Preference.System;
+        }
+
+        internal static void SavePreference(Preference preference)
+        {
+            try { Registry.SetValue(Preferences, "ViewerTheme", (int)preference, RegistryValueKind.DWord); }
+            catch (System.Security.SecurityException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+
+        internal static bool IsDark(Preference preference)
+        {
+            return preference == Preference.Dark ||
+                (preference == Preference.System && ReadSetting(WindowsTheme, "AppsUseLightTheme", 1) == 0);
+        }
+
+        internal static void ApplyMenu(ContextMenu menu, bool dark)
+        {
+            if (dark) {
+                menu.Background = Surface;
+                menu.Foreground = Ink;
+                menu.BorderBrush = Edge;
+            } else {
+                menu.ClearValue(Control.BackgroundProperty);
+                menu.ClearValue(Control.ForegroundProperty);
+                menu.ClearValue(Control.BorderBrushProperty);
+            }
+            foreach (MenuItem item in menu.Items) {
+                if (dark) item.Foreground = Ink;
+                else item.ClearValue(Control.ForegroundProperty);
+            }
+        }
+
+        internal static void ApplyTitleBar(Window window, bool dark)
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero) return;
+            const uint defaultColor = 0xffffffff;
+            const int captionColor = 35, textColor = 36;
+            uint background = dark ? 0x001c1918 : defaultColor;
+            uint foreground = dark ? 0x00f3f0ef : defaultColor;
+            if (DwmSetWindowAttribute(handle, captionColor, ref background, sizeof(uint)) >= 0) {
+                DwmSetWindowAttribute(handle, textColor, ref foreground, sizeof(uint));
+                return;
+            }
+
+            // Windows 10 draws the native caption using the immersive dark flag.
+            const int immersiveDarkMode = 20, legacyImmersiveDarkMode = 19;
+            uint enabled = dark ? 1u : 0u;
+            if (DwmSetWindowAttribute(handle, immersiveDarkMode, ref enabled, sizeof(uint)) < 0 &&
+                DwmSetWindowAttribute(handle, legacyImmersiveDarkMode, ref enabled, sizeof(uint)) < 0) return;
+            const uint refreshFrame = 0x0037; // FRAMECHANGED | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
+            SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, refreshFrame);
+            // Refresh the cached caption colors without changing the active window.
+            const uint nonClientActivate = 0x0086;
+            SendMessage(handle, nonClientActivate, window.IsActive ? IntPtr.Zero : new IntPtr(1), IntPtr.Zero);
+            SendMessage(handle, nonClientActivate, window.IsActive ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+        }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     }
 
     static class ExplorerFolderOrder

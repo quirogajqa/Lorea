@@ -23,11 +23,14 @@ namespace Piccasa
             Height = 8, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed
         };
         readonly Button primary = new Button { MinWidth = 116, Padding = new Thickness(10, 5, 10, 5) };
+        readonly Button close = new Button { Content = "Cerrar", MinWidth = 78, Margin = new Thickness(0, 0, 8, 0) };
+        readonly ControlTemplate darkButtonTemplate = Viewer.MakeButtonTemplate(4);
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         Action action;
         Updates.Update update;
         string installer;
         bool closed;
+        bool darkTheme;
 
         internal UpdatesWindow(Viewer viewer)
         {
@@ -58,13 +61,13 @@ namespace Piccasa
                 Margin = new Thickness(0, 14, 0, 0)
             };
             footer.Children.Add(buttons);
-            var close = new Button { Content = "Cerrar", MinWidth = 78, Margin = new Thickness(0, 0, 8, 0) };
             close.Click += delegate { Close(); };
             buttons.Children.Add(close);
             buttons.Children.Add(primary);
             primary.Click += delegate { if (action != null) action(); };
             layout.Children.Add(notes);
 
+            SourceInitialized += delegate { ViewerTheme.ApplyTitleBar(this, darkTheme); };
             Loaded += async delegate { await Check(); };
             Closed += delegate {
                 closed = true;
@@ -72,6 +75,43 @@ namespace Piccasa
                 lifetime.Dispose();
                 if (installer != null) Updates.DiscardInstaller(installer);
             };
+        }
+
+        internal void ApplyTheme(bool dark)
+        {
+            darkTheme = dark;
+            if (dark) {
+                Background = ViewerTheme.Canvas;
+                Foreground = ViewerTheme.Ink;
+                notes.Background = ViewerTheme.Surface;
+                notes.Foreground = ViewerTheme.Ink;
+                notes.BorderBrush = ViewerTheme.Edge;
+                progress.Background = ViewerTheme.Surface;
+                progress.Foreground = ViewerTheme.Accent;
+                foreach (Button button in new[] { close, primary }) {
+                    button.Background = ViewerTheme.Surface;
+                    button.Foreground = ViewerTheme.Ink;
+                    button.BorderBrush = ViewerTheme.Edge;
+                    button.BorderThickness = new Thickness(1);
+                    button.Template = darkButtonTemplate;
+                }
+            } else {
+                ClearValue(BackgroundProperty);
+                ClearValue(ForegroundProperty);
+                notes.ClearValue(BackgroundProperty);
+                notes.ClearValue(ForegroundProperty);
+                notes.ClearValue(BorderBrushProperty);
+                progress.ClearValue(BackgroundProperty);
+                progress.ClearValue(ForegroundProperty);
+                foreach (Button button in new[] { close, primary }) {
+                    button.ClearValue(BackgroundProperty);
+                    button.ClearValue(ForegroundProperty);
+                    button.ClearValue(BorderBrushProperty);
+                    button.ClearValue(BorderThicknessProperty);
+                    button.ClearValue(TemplateProperty);
+                }
+            }
+            ViewerTheme.ApplyTitleBar(this, dark);
         }
 
         void SetAction(string label, Action next)

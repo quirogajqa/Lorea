@@ -1,3 +1,9 @@
+# Lorea 0.1.12
+
+- El icono de luna permite elegir **Usar tema del sistema**, **Claro** u **Oscuro**. Lorea recuerda la elección y, en modo Sistema, sigue los cambios de Windows mientras está abierto.
+- El modo oscuro se aplica al fondo del visor, los menús y la ventana de actualizaciones.
+- La barra de título de las ventanas también cambia con el tema en Windows 10 y Windows 11.
+
 # Lorea 0.1.11
 
 - El botón de encuadre junto a **1:1** centra la foto y la ajusta para verla completa.
