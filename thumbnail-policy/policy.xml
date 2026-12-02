@@ -2,9 +2,19 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only; Copyright (c) 2026 Lorea contributors -->
 <policymap>
   <policy domain="delegate" rights="none" pattern="*"/>
-  <policy domain="coder" rights="none" pattern="{HTTP,HTTPS,FTP,URL,EPHEMERAL,MSL,PS,PS2,PS3,EPS,PDF}"/>
-  <policy domain="resource" name="width" value="8192"/>
-  <policy domain="resource" name="height" value="8192"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="coder" rights="none" pattern="{HTTP,HTTPS,FTP,URL,EPHEMERAL,MSL,MVG,PS,PS2,PS3,EPS,EPS2,EPS3,EPSF,EPSI,EPT,PDF,PDFA,AI,XPS,TXT,LABEL,CAPTION,PANGO,VID,SVG,SVGZ,MSVG}"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="path" rights="none" pattern="|*"/>
+  <policy domain="system" name="symlink" rights="none" pattern="follow"/>
+  <policy domain="system" name="svg" rights="none" pattern="substitute-entities"/>
+  <policy domain="system" name="max-memory-request" value="256MiB"/>
+  <policy domain="resource" name="width" value="32768"/>
+  <policy domain="resource" name="height" value="32768"/>
+  <policy domain="resource" name="area" value="32MP"/>
+  <policy domain="resource" name="memory" value="256MiB"/>
+  <policy domain="resource" name="map" value="512MiB"/>
+  <policy domain="resource" name="disk" value="1GiB"/>
   <policy domain="resource" name="list-length" value="16"/>
   <policy domain="resource" name="thread" value="1"/>
 </policymap>

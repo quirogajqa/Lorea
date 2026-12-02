@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Lorea contributors
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Xml;
+using System.Text;
 
 [assembly: ComVisible(false)]
 namespace Piccasa {
@@ -26,11 +27,21 @@ namespace Piccasa {
         const int SvgLimit = 8 * 1024 * 1024;
         const int HeifLimit = 32 * 1024 * 1024;
         const int Fail=unchecked((int)0x80004005);
-        static bool IsHeif(byte[] header)
+        static readonly HashSet<string> HevcBrands = new HashSet<string>(StringComparer.Ordinal) {
+            "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs"
+        };
+
+        static bool IsHeif(byte[] header, int length)
         {
-            // HEIF uses the ISO Base Media File Format and starts with an ftyp box.
-            return header.Length >= 12 && header[4] == 'f' && header[5] == 't' &&
-                header[6] == 'y' && header[7] == 'p';
+            if (length < 16 || header[4] != 'f' || header[5] != 't' || header[6] != 'y' || header[7] != 'p')
+                return false;
+            uint boxSize = ((uint)header[0]<<24) | ((uint)header[1]<<16) | ((uint)header[2]<<8) | header[3];
+            if (boxSize<16 || boxSize>Math.Min(length,4096) || boxSize%4!=0) return false;
+            if (HevcBrands.Contains(Encoding.ASCII.GetString(header,8,4))) return true;
+            // mif1/msf1 are container brands. A HEVC-compatible brand must also be present.
+            for (int offset=16; offset<boxSize; offset+=4)
+                if (HevcBrands.Contains(Encoding.ASCII.GetString(header,offset,4))) return true;
+            return false;
         }
 
         public int Initialize(IStream stream,uint mode) {
@@ -44,7 +55,7 @@ namespace Piccasa {
                             stream.Read(buffer,buffer.Length,count);int length=Marshal.ReadInt32(count);
                             if(length<=0) break;
                             if(data.Length+length>HeifLimit) return Fail;
-                            if(data.Length+length>SvgLimit && !IsHeif(data.GetBuffer())) return Fail;
+                            if(data.Length+length>SvgLimit && !IsHeif(data.GetBuffer(),(int)data.Length)) return Fail;
                             data.Write(buffer,0,length);
                         }
                     } finally { Marshal.FreeHGlobal(count); }
@@ -56,28 +67,24 @@ namespace Piccasa {
         public int GetThumbnail(uint size,out IntPtr bitmap,out uint alphaType) {
             bitmap=IntPtr.Zero;alphaType=0;
             if(contents==null || size==0) return Fail;
-            bool heif=IsHeif(contents);
+            bool heif=IsHeif(contents,contents.Length);
             string directory=Path.Combine(Path.GetTempPath(),"Lorea-thumb-"+Guid.NewGuid().ToString("N"));
             string input=Path.Combine(directory,heif ? "input.heic" : "input.svg");
             string normalized=Path.Combine(directory,"normalized.svg"),output=Path.Combine(directory,"thumb.png");
             try {
                 Directory.CreateDirectory(directory);File.WriteAllBytes(input,contents);
-                string source = input;
-                if (!heif) {
-                    // No external resources, scripts or XML entities during background Explorer rendering.
-                    ValidateSvg(input);
-                    if(Viewer.NormalizeAndroidVector(input,normalized)) source=normalized;
-                }
+                if (!heif) ImageDecoding.PrepareSvg(input,normalized);
                 string root=Path.GetDirectoryName(typeof(SvgThumbnails).Assembly.Location);
                 string codec=Path.Combine(root,"codecs","magick.exe");
                 int edge=(int)Math.Min(size,1024);
                 var info=new ProcessStartInfo(codec) {
-                    Arguments="-limit memory 64MiB -limit map 128MiB -limit disk 128MiB -limit time 6 " +
-                        (heif ? "\"HEIC:" + source + "[0]\" -auto-orient" : "-background none -density 96 \"MSVG:" + source + "\"") +
-                        " -thumbnail "+edge+"x"+edge+" -strip \"PNG:"+output+"\"",
+                    Arguments="-limit memory 64MiB -limit map 128MiB -limit disk 128MiB -limit width 8192 -limit height 8192 -limit time 6 " +
+                        (heif ? "HEIC:input.heic[0] -auto-orient" : "-background none -density 96 RSVG:normalized.svg") +
+                        " -thumbnail "+edge+"x"+edge+" -strip PNG:thumb.png",
+                    WorkingDirectory=directory,
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true
                 };
-                info.EnvironmentVariables["MAGICK_CONFIGURE_PATH"]=Path.Combine(root,"thumbnail-policy");
+                ImageDecoding.ConfigureImagePolicy(info,root);
                 using(var process=Process.Start(info)) {
                     var errors=process.StandardError.ReadToEndAsync();
                     if(!process.WaitForExit(8000)) { process.Kill(); return Fail; }
@@ -97,21 +104,6 @@ namespace Piccasa {
             } finally {
                 foreach(string path in new[]{input,normalized,output}) try { if(File.Exists(path)) File.Delete(path); } catch { }
                 try { if(Directory.Exists(directory)) Directory.Delete(directory,false); } catch { }
-            }
-        }
-        static void ValidateSvg(string path) {
-            using(var reader=XmlReader.Create(path,new XmlReaderSettings { DtdProcessing=DtdProcessing.Ignore,XmlResolver=null,MaxCharactersInDocument=8*1024*1024 })) {
-                while(reader.Read()) {
-                    if(reader.NodeType!=XmlNodeType.Element) continue;
-                    if(reader.LocalName=="script" || reader.LocalName=="foreignObject" || reader.LocalName=="image" || reader.LocalName=="use") throw new InvalidDataException();
-                    if(reader.HasAttributes) {
-                        while(reader.MoveToNextAttribute()) {
-                            string value=reader.Value;
-                            if(reader.LocalName=="href" || reader.LocalName.StartsWith("on",StringComparison.OrdinalIgnoreCase) || value.IndexOf("url(",StringComparison.OrdinalIgnoreCase)>=0) throw new InvalidDataException();
-                        }
-                        reader.MoveToElement();
-                    }
-                }
             }
         }
         [StructLayout(LayoutKind.Sequential)] struct BitmapInfo {

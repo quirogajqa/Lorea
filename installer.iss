@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ; Copyright (c) 2026 Lorea contributors
-#define AppVersion "0.1.13"
+#define AppVersion "0.1.14"
 [Setup]
 AppId={{26C012DA-5431-49E7-9F30-C70390DFD7B1}
 AppName=Lorea
@@ -39,8 +39,9 @@ Source: "BRANDING.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\source\Lorea-source.zip"; DestDir: "{app}\source"; Flags: ignoreversion
 Source: "dist\Lorea-release.exe"; DestDir: "{app}"; DestName: "Lorea.exe"; Flags: ignoreversion
+Source: "dist\Lorea-release.exe.config"; DestDir: "{app}"; DestName: "Lorea.exe.config"; Flags: ignoreversion
 Source: "dist\Lorea.Thumbnails.dll"; DestDir: "{app}"; DestName: "Lorea.Thumbnails-{#AppVersion}.dll"; Flags: ignoreversion; Tasks: svgthumbnails or heicthumbnails
-Source: "thumbnail-policy\policy.xml"; DestDir: "{app}\thumbnail-policy"; Flags: ignoreversion; Tasks: svgthumbnails or heicthumbnails
+Source: "thumbnail-policy\policy.xml"; DestDir: "{app}\thumbnail-policy"; Flags: ignoreversion
 Source: "dist\codecs\magick.exe"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\*.xml"; DestDir: "{app}\codecs"; Flags: ignoreversion
 Source: "dist\codecs\*.icc"; DestDir: "{app}\codecs"; Flags: ignoreversion
@@ -61,7 +62,7 @@ Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueData: "mscoree.dll"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Class"; ValueData: "Piccasa.SvgThumbnails"; Tasks: svgthumbnails or heicthumbnails
-Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Assembly"; ValueData: "Lorea.Thumbnails, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"; Tasks: svgthumbnails or heicthumbnails
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "Assembly"; ValueData: "Lorea.Thumbnails, Version={#AppVersion}.0, Culture=neutral, PublicKeyToken=null"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "RuntimeVersion"; ValueData: "v4.0.30319"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{D7903169-9D1C-4CB8-9CA1-884652133E71}\InprocServer32"; ValueType: string; ValueName: "CodeBase"; ValueData: "file:///{app}\Lorea.Thumbnails-{#AppVersion}.dll"; Tasks: svgthumbnails or heicthumbnails
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueName: "Piccasa"; Flags: deletevalue
@@ -141,12 +142,35 @@ begin
   end else RemoveOwnThumbnail(Extension);
 end;
 
+procedure CleanOldThumbnailLibraries;
+var LibraryFile: TFindRec; DirectoryPath: String;
+    CurrentMS, CurrentLS, FileMS, FileLS: Cardinal;
+begin
+  DirectoryPath := ExpandConstant('{app}\');
+  if not GetVersionNumbers(DirectoryPath + 'Lorea.exe', CurrentMS, CurrentLS) then Exit;
+  if FindFirst(DirectoryPath + 'Lorea.Thumbnails-*.dll', LibraryFile) then begin
+    try
+      repeat
+        if ((LibraryFile.Attributes and $410) = 0) and
+          (CompareText(LibraryFile.Name, 'Lorea.Thumbnails-{#AppVersion}.dll') <> 0) and
+          GetVersionNumbers(DirectoryPath + LibraryFile.Name, FileMS, FileLS) and
+          ((FileMS < CurrentMS) or ((FileMS = CurrentMS) and (FileLS < CurrentLS))) then
+          if not DeleteFile(DirectoryPath + LibraryFile.Name) then
+            Log('Could not remove an old thumbnail library: ' + LibraryFile.Name);
+      until not FindNext(LibraryFile);
+    finally
+      FindClose(LibraryFile);
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
     ConfigureThumbnail('.svg', 'svgthumbnails');
     ConfigureThumbnail('.heic', 'heicthumbnails');
     ConfigureThumbnail('.heif', 'heicthumbnails');
+    CleanOldThumbnailLibraries;
     SHChangeNotify($08000000, 0, 0, 0);
   end;
 end;

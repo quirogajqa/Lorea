@@ -125,5 +125,23 @@ namespace Piccasa
             } catch (UnauthorizedAccessException) {
             }
         }
+
+        internal static void CleanOldInstallers()
+        {
+            try {
+                DateTime cutoff=DateTime.UtcNow.AddDays(-7);
+                foreach (string path in Directory.EnumerateDirectories(Path.GetTempPath(),"Lorea-*",SearchOption.TopDirectoryOnly)) {
+                    var folder=new DirectoryInfo(path);
+                    Guid id;
+                    if (!Guid.TryParseExact(folder.Name.Substring("Lorea-".Length),"N",out id) ||
+                        (folder.Attributes & FileAttributes.ReparsePoint)!=0 || folder.LastWriteTimeUtc>=cutoff) continue;
+                    string installer=Path.Combine(path,InstallerName);
+                    if (File.Exists(installer) && File.GetLastWriteTimeUtc(installer)>=cutoff) continue;
+                    DiscardInstaller(installer);
+                }
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+        }
     }
 }

@@ -1,0 +1,28 @@
+name: Compilar y probar Lorea
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Preparar los códecs
+        run: .\setup-codecs.ps1
+      - name: Compilar el visor y el proveedor
+        run: .\build.ps1
+      - name: Ejecutar pruebas
+        run: .\tests\Run-Tests.ps1
+      - name: Empaquetar el código fuente
+        run: .\package-source.ps1

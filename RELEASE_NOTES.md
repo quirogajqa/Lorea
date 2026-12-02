@@ -1,3 +1,12 @@
+# Lorea 0.1.14
+
+- El visor y las miniaturas aplican una política de decodificación más restrictiva. Lorea valida los SVG antes de renderizarlos y comprueba las marcas HEIF de los archivos usados para miniaturas.
+- Las imágenes se cargan en segundo plano. Si cambias de foto durante la carga, se conserva la última selección. Las miniaturas del visor se generan a menor resolución y los GIF actualizan sus fotogramas sin convertirlos a PNG.
+- Un doble clic sobre la foto maximiza el visor desde el modo ventana. Si ya está maximizado, el doble clic ajusta la foto al área visible.
+- La ventana de actualizaciones permanece abierta al cambiar de modo. Windows puede ajustar la escala de Lorea por monitor.
+
+Los SVG con bloques de estilo, imágenes incrustadas o referencias a archivos externos se rechazan. Los degradados internos siguen siendo compatibles.
+
 # Lorea 0.1.13
 
 - El instalador distingue las extensiones en la columna **Tipo** del Explorador y conserva las asociaciones ya elegidas para abrir archivos con Lorea.

@@ -6,4 +6,6 @@ Para reportar un fallo, indica versión de Lorea y Windows, formato de imagen, p
 
 Para cambios de código, compila con `build.ps1` y verifica lo afectado. En cambios de carga o navegación comprueba apertura por argumento, siguiente/anterior, archivo inválido, miniaturas, zoom, presentación y cierre. Las tareas en segundo plano no deben tocar objetos WPF sin volver al Dispatcher. No mantengas bloqueados los archivos originales.
 
+Después de compilar, ejecuta `powershell -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1` para probar el actualizador, SVG, caché, miniaturas y el manifiesto DPI. GitHub Actions ejecuta la misma suite en Windows al recibir cambios.
+
 Las contribuciones al código propio se distribuyen bajo GPL-3.0-only. Los componentes de terceros deben conservar su atribución y licencia. Las versiones modificadas deben identificarse como tales y no presentarse como oficiales; consulta `BRANDING.md`.
