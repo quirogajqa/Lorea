@@ -67,6 +67,8 @@ La tira inferior muestra hasta 21 miniaturas alrededor de la foto actual, cargad
 
 En la barra inferior, **Actualizaciones** busca la última versión estable de Lorea en GitHub y muestra sus notas. Puedes seguir usando el visor mientras se descarga el instalador. Cuando termina la verificación SHA-256, el botón **Instalar** permite iniciarlo. Lorea se abre de nuevo si la instalación se completa.
 
+Lorea espera unos 20 segundos después de abrirse y consulta en segundo plano si han pasado al menos siete días desde la última comprobación exitosa. Si una consulta falla, puede volver a intentarlo al abrir el visor después de 24 horas. El aviso aparece una vez por versión y espera si hay una presentación en curso. Aunque elijas **No, gracias**, el botón **Actualizaciones** conserva el punto y el mensaje **Nueva versión disponible**. Puedes desactivar la búsqueda automática desde el gestor y seguir buscando manualmente.
+
 El icono de luna abre el menú de tema. Lorea sigue el tema de aplicaciones de Windows por defecto. También puedes elegir **Claro** u **Oscuro** para fijar tu preferencia.
 
 Formatos: JPG/JPEG/JFIF, PNG/APNG, BMP, GIF, TIFF, WebP, HEIC/HEIF, AVIF, SVG/SVGZ, RAW de cámaras (DNG, CR2/CR3, NEF, ARW, RAF, ORF, RW2 y otros), PSD/PSB, ICO/CUR, TGA, PCX, DDS, EXR/HDR, JPEG 2000, JPEG XL, QOI, PNM y otros formatos de imagen. Las variantes concretas de RAW dependen de LibRaw; los archivos `.raw` sin cabecera ni dimensiones pueden no ser decodificables. No admite PDF ni videos. Los GIF se reproducen animados; otras animaciones, archivos multipágina y documentos por capas se muestran como una imagen fija (primer fotograma o imagen compuesta).

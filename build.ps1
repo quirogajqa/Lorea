@@ -15,7 +15,7 @@ Set-Content -LiteralPath $versionSource -Value @(
     '[assembly: System.Reflection.AssemblyProduct("Lorea")]'
     '[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Lorea contributors")]'
 ) -Encoding ascii
-$viewerSources = @('Viewer.cs', 'ViewerTheme.cs', 'ExplorerFolderOrder.cs', 'GifPlayer.cs', 'ImageDecoding.cs', 'Updates.cs', 'UpdatesWindow.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$viewerSources = @('Viewer.cs', 'ViewerTheme.cs', 'ExplorerFolderOrder.cs', 'GifPlayer.cs', 'ImageDecoding.cs', 'Updates.cs', 'UpdateNotifications.cs', 'UpdatesWindow.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $framework 'csc.exe') /nologo /optimize+ /target:winexe /platform:anycpu "/out:$output\$ExecutableName" "/win32manifest:$PSScriptRoot\Lorea.manifest" "/win32icon:$PSScriptRoot\assets\lorea.ico" "/resource:$PSScriptRoot\assets\lorea.ico,Lorea.Icon" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$wpf\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Drawing.dll /reference:Microsoft.VisualBasic.dll /reference:System.Runtime.Serialization.dll @viewerSources $versionSource
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar el visor.' }
 & (Join-Path $framework 'csc.exe') /nologo /optimize+ /target:library /platform:x64 "/out:$output\Lorea.Thumbnails.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\WindowsBase.dll" /reference:System.Xaml.dll (Join-Path $PSScriptRoot 'ImageDecoding.cs') (Join-Path $PSScriptRoot 'SvgThumbnails.cs') $versionSource

@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -27,6 +28,26 @@ class NavigationSmoke
         int exitCode = 1;
         viewer.Loaded += async delegate {
             try {
+                var badge=typeof(Viewer).GetMethod("SetUpdateBadge",Instance);
+                var updates=(Button)typeof(Viewer).GetField("updateButton",Instance).GetValue(viewer);
+                badge.Invoke(viewer,new object[] { new Version(99,1,0) });
+                var badgeLayout=updates.Content as StackPanel;
+                if(updates.Height!=34 || badgeLayout==null || ((TextBlock)badgeLayout.Children[1]).Text!="● Nueva versión disponible" ||
+                    !AutomationProperties.GetName(updates).Contains("Nueva versión disponible"))
+                    throw new Exception("The pending update badge was not visible and accessible.");
+                badge.Invoke(viewer,new object[] { null });
+                if(!Equals(updates.Content,"Actualizaciones")) throw new Exception("The update badge did not clear.");
+                var releaseType=typeof(Viewer).Assembly.GetType("Piccasa.Updates+Update",true);
+                var release=Activator.CreateInstance(releaseType,true);
+                releaseType.GetField("Version").SetValue(release,new Version(99,1,0));
+                typeof(Viewer).GetMethod("OpenAvailableUpdate",Instance).Invoke(viewer,new[] { release });
+                var manager=(Window)typeof(Viewer).GetField("updatesWindow",Instance).GetValue(viewer);
+                await Task.Yield();
+                var refresh=(Button)manager.GetType().GetField("refresh",Instance).GetValue(manager);
+                var download=(Button)manager.GetType().GetField("primary",Instance).GetValue(manager);
+                if(refresh.Visibility!=Visibility.Visible || !Equals(refresh.Content,"Buscar de nuevo") ||
+                    !Equals(download.Content,"Descargar")) throw new Exception("A cached release cannot be refreshed.");
+                manager.Close();
                 var show = typeof(Viewer).GetMethod("ShowImage",Instance);
                 var navigate = typeof(Viewer).GetMethod("Navigate",Instance);
                 var load = typeof(Viewer).GetField("photoLoad",Instance);

@@ -1,3 +1,9 @@
+# Lorea 0.1.16
+
+- Lorea puede buscar actualizaciones en segundo plano unos 20 segundos después de abrirse. Espera siete días tras una consulta exitosa y 24 horas tras un fallo de conexión.
+- El aviso aparece una vez por versión y espera si hay una presentación en curso. **Actualizar** abre el gestor y **No, gracias** deja la descarga pendiente. El botón **Actualizaciones** muestra el punto y el mensaje **Nueva versión disponible**.
+- Puedes desactivar la búsqueda automática desde el gestor y seguir comprobando versiones manualmente.
+
 # Lorea 0.1.15
 
 - La política del decodificador habilita únicamente los formatos de imagen autorizados. La lectura de SVG usa límites de complejidad y las miniaturas verifican las marcas HEIF.

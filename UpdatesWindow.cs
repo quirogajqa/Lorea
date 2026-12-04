@@ -24,6 +24,11 @@ namespace Piccasa
         };
         readonly Button primary = new Button { MinWidth = 116, Padding = new Thickness(10, 5, 10, 5) };
         readonly Button close = new Button { Content = "Cerrar", MinWidth = 78, Margin = new Thickness(0, 0, 8, 0) };
+        readonly Button refresh = new Button {
+            Content = "Buscar de nuevo", Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 8, 0), Visibility = Visibility.Collapsed
+        };
+        readonly CheckBox autoCheck = new CheckBox { Content="Buscar actualizaciones automáticamente", Margin=new Thickness(0,10,0,0) };
         readonly ControlTemplate darkButtonTemplate = Viewer.MakeButtonTemplate(4);
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         Action action;
@@ -32,7 +37,7 @@ namespace Piccasa
         bool closed;
         bool darkTheme;
 
-        internal UpdatesWindow(Viewer viewer)
+        internal UpdatesWindow(Viewer viewer, Updates.Update availableUpdate)
         {
             Owner = viewer;
             Title = "Actualizaciones de Lorea";
@@ -56,19 +61,30 @@ namespace Piccasa
             layout.Children.Add(footer);
             footer.Children.Add(status);
             footer.Children.Add(progress);
+            autoCheck.IsChecked=viewer.AutomaticUpdateChecks;
+            autoCheck.Click+=delegate {
+                var current=Owner as Viewer;
+                if(current!=null) current.AutomaticUpdateChecks=autoCheck.IsChecked==true;
+            };
+            footer.Children.Add(autoCheck);
             var buttons = new StackPanel {
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 14, 0, 0)
             };
             footer.Children.Add(buttons);
             close.Click += delegate { Close(); };
+            refresh.Click += async delegate { await Check(); };
+            buttons.Children.Add(refresh);
             buttons.Children.Add(close);
             buttons.Children.Add(primary);
             primary.Click += delegate { if (action != null) action(); };
             layout.Children.Add(notes);
 
             SourceInitialized += delegate { ViewerTheme.ApplyTitleBar(this, darkTheme); };
-            Loaded += async delegate { await Check(); };
+            Loaded += async delegate {
+                if(availableUpdate==null) await Check();
+                else ShowCheckResult(availableUpdate);
+            };
             Closed += delegate {
                 closed = true;
                 lifetime.Cancel();
@@ -83,12 +99,13 @@ namespace Piccasa
             if (dark) {
                 Background = ViewerTheme.Canvas;
                 Foreground = ViewerTheme.Ink;
+                autoCheck.Foreground = ViewerTheme.Ink;
                 notes.Background = ViewerTheme.Surface;
                 notes.Foreground = ViewerTheme.Ink;
                 notes.BorderBrush = ViewerTheme.Edge;
                 progress.Background = ViewerTheme.Surface;
                 progress.Foreground = ViewerTheme.Accent;
-                foreach (Button button in new[] { close, primary }) {
+                foreach (Button button in new[] { close, primary, refresh }) {
                     button.Background = ViewerTheme.Surface;
                     button.Foreground = ViewerTheme.Ink;
                     button.BorderBrush = ViewerTheme.Edge;
@@ -98,12 +115,13 @@ namespace Piccasa
             } else {
                 ClearValue(BackgroundProperty);
                 ClearValue(ForegroundProperty);
+                autoCheck.ClearValue(ForegroundProperty);
                 notes.ClearValue(BackgroundProperty);
                 notes.ClearValue(ForegroundProperty);
                 notes.ClearValue(BorderBrushProperty);
                 progress.ClearValue(BackgroundProperty);
                 progress.ClearValue(ForegroundProperty);
-                foreach (Button button in new[] { close, primary }) {
+                foreach (Button button in new[] { close, primary, refresh }) {
                     button.ClearValue(BackgroundProperty);
                     button.ClearValue(ForegroundProperty);
                     button.ClearValue(BorderBrushProperty);
@@ -123,32 +141,49 @@ namespace Piccasa
 
         async Task Check()
         {
-            available.Text = "";
-            notes.Visibility = Visibility.Collapsed;
+            refresh.Visibility = Visibility.Collapsed;
             status.Text = "Buscando la última versión estable…";
             SetAction("Buscando…", null);
             try {
-                update = await Task.Run(() => Updates.Check());
+                var found = await Task.Run(() => Updates.Check());
                 if (closed) return;
-                if (update == null) {
-                    status.Text = "No hay una versión más reciente.";
-                    SetAction("Buscar de nuevo", async delegate { await Check(); });
-                    return;
-                }
-                available.Text = "Versión disponible: " + update.Version;
-                notes.Text = string.IsNullOrWhiteSpace(update.Notes) ? "La publicación no incluye notas." : update.Notes;
-                notes.Visibility = Visibility.Visible;
-                status.Text = "Hay una actualización disponible.";
-                SetAction("Descargar", async delegate { await Download(); });
+                var viewer=Owner as Viewer;
+                if(viewer!=null) viewer.ReportAvailableUpdate(found);
+                ShowCheckResult(found);
             } catch (Exception ex) {
                 if (closed) return;
                 status.Text = "No se pudo buscar la actualización. " + DescribeError(ex);
-                SetAction("Reintentar búsqueda", async delegate { await Check(); });
+                if (update==null) SetAction("Reintentar búsqueda", async delegate { await Check(); });
+                else OfferDownload();
             }
+        }
+
+        void ShowCheckResult(Updates.Update found)
+        {
+            update=found;
+            if (update==null) {
+                available.Text="";
+                notes.Visibility=Visibility.Collapsed;
+                status.Text="No hay una versión más reciente.";
+                SetAction("Buscar de nuevo",async delegate { await Check(); });
+                return;
+            }
+            available.Text="Versión disponible: "+update.Version;
+            notes.Text=string.IsNullOrWhiteSpace(update.Notes) ? "La publicación no incluye notas." : update.Notes;
+            notes.Visibility=Visibility.Visible;
+            status.Text="Hay una actualización disponible.";
+            OfferDownload();
+        }
+
+        void OfferDownload()
+        {
+            refresh.Visibility=Visibility.Visible;
+            SetAction("Descargar",async delegate { await Download(); });
         }
 
         async Task Download()
         {
+            refresh.Visibility=Visibility.Collapsed;
             SetAction("Descargando…", null);
             status.Text = "Descargando el instalador…";
             progress.Value = 0;

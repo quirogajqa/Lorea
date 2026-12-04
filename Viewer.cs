@@ -29,6 +29,8 @@ namespace Piccasa
         readonly DispatcherTimer slideshowTimer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         Button playButton;
         UpdatesWindow updatesWindow;
+        UpdateNotifications updateNotifications;
+        readonly Button updateButton;
         ViewerTheme.Preference themePreference = ViewerTheme.ReadPreference();
         bool darkTheme;
         readonly GifPlayer gifPlayer;
@@ -81,6 +83,9 @@ namespace Piccasa
             var app = new Application();
             Task.Run(delegate { CleanConversionCache(); Updates.CleanOldInstallers(); });
             var viewer = new Viewer();
+            viewer.updateNotifications=new UpdateNotifications();
+            viewer.updateNotifications.Attach(viewer);
+            viewer.Loaded+=delegate { viewer.updateNotifications.Start(); };
             if (args.Length > 0) {
                 IntPtr explorer=ExplorerFolderOrder.GetForegroundWindow();
                 viewer.Loaded += delegate { viewer.LoadPath(args[0],explorer); };
@@ -238,6 +243,7 @@ namespace Piccasa
             Loaded += delegate { RestorePhotoView(); if(files.Length>0) { gifPlayer.Start(files[index]); RefreshThumbnails(); } controlsTimer.Start(); };
             Closed += delegate {
                 closed=true;
+                if(updateNotifications!=null) updateNotifications.Detach(this);
                 CancelFolderLoad();
                 if(photoLoad!=null) photoLoad.Cancel();
                 CancelThumbnails();
@@ -277,8 +283,8 @@ namespace Piccasa
             var rotateLeft=AddButton(bar,"↶", delegate { RotatePhoto(-90); },"Girar a la izquierda");
             rotateLeft.Margin=new Thickness(14,0,2,0); rotateLeft.ToolTip="Girar a la izquierda (solo vista)";
             AddButton(bar,"↷", delegate { RotatePhoto(90); },"Girar a la derecha").ToolTip="Girar a la derecha (solo vista)";
-            var checkUpdates = AddButton(bar, "Actualizaciones", OpenUpdates);
-            checkUpdates.Margin = new Thickness(6,0,2,0);
+            updateButton=AddButton(bar,"Actualizaciones",OpenUpdates);
+            updateButton.Margin=new Thickness(6,0,2,0);
             var themeMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
             foreach (var option in new[] { ViewerTheme.Preference.System, ViewerTheme.Preference.Light, ViewerTheme.Preference.Dark }) {
                 var selectedTheme = option;
@@ -364,6 +370,11 @@ namespace Piccasa
             if (folderLoad!=null) next.LoadPath(pendingPath,pendingExplorer);
             else if (photoLoad!=null) next.ShowImage(pendingFiles,pendingIndex);
             Application.Current.MainWindow = next;
+            if(updateNotifications!=null) {
+                next.updateNotifications=updateNotifications;
+                updateNotifications.Attach(next);
+                updateNotifications.QueuePrompt();
+            }
             Close();
         }
 
@@ -442,11 +453,14 @@ namespace Piccasa
 
         void SetPlaying(bool playing)
         {
+            bool wasPlaying=slideshowTimer.IsEnabled;
             slideshowTimer.Stop();
             if(playing && files.Length>1) slideshowTimer.Start();
             playButton.Content=PlayIcon(slideshowTimer.IsEnabled);
             System.Windows.Automation.AutomationProperties.SetName(playButton,
                 slideshowTimer.IsEnabled ? "Pausar presentación" : "Reproducir presentación");
+            if(wasPlaying && !slideshowTimer.IsEnabled && updateNotifications!=null)
+                updateNotifications.QueuePrompt();
         }
 
         void Open()
@@ -858,11 +872,47 @@ namespace Piccasa
 
         void OpenUpdates()
         {
+            OpenAvailableUpdate(updateNotifications==null ? null : updateNotifications.OpenManager());
+        }
+
+        internal bool CanPromptForUpdate { get { return !closed && IsActive && WindowState!=WindowState.Minimized &&
+            updatesWindow==null && !slideshowTimer.IsEnabled; } }
+        internal bool IsDarkTheme { get { return darkTheme; } }
+        internal bool AutomaticUpdateChecks {
+            get { return updateNotifications==null || updateNotifications.AutomaticChecks; }
+            set { if(updateNotifications!=null) updateNotifications.SetAutomaticChecks(value); }
+        }
+
+        internal void SetUpdateBadge(Version version)
+        {
+            const string title="Actualizaciones";
+            const string notice="Nueva versión disponible";
+            if(version==null) {
+                updateButton.Content=title;
+                updateButton.Height=25;
+            } else {
+                var content=new StackPanel();
+                content.Children.Add(new TextBlock { Text=title,TextAlignment=TextAlignment.Center });
+                content.Children.Add(new TextBlock { Text="● "+notice,FontSize=9,TextAlignment=TextAlignment.Center });
+                updateButton.Content=content;
+                updateButton.Height=34;
+            }
+            updateButton.ToolTip=version==null ? "Buscar actualizaciones" : "Lorea "+version+" · "+notice;
+            System.Windows.Automation.AutomationProperties.SetName(updateButton,version==null ? title : title+" · "+notice);
+        }
+
+        internal void ReportAvailableUpdate(Updates.Update update)
+        {
+            if(updateNotifications!=null) updateNotifications.RecordManual(update);
+        }
+
+        internal void OpenAvailableUpdate(Updates.Update available)
+        {
             if (updatesWindow != null) {
                 updatesWindow.Activate();
                 return;
             }
-            var window=new UpdatesWindow(this);
+            var window=new UpdatesWindow(this,available);
             AttachUpdates(window);
             window.Show();
         }

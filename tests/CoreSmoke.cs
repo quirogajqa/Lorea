@@ -22,6 +22,7 @@ class CoreSmoke
             string fixture = Path.GetFullPath(args[0]);
             var assembly = typeof(Viewer).Assembly;
             TestUpdates(assembly.GetType("Piccasa.Updates", true), fixture);
+            TestUpdateNotifications(assembly.GetType("Piccasa.UpdateNotifications", true));
             TestSvg(assembly.GetType("Piccasa.ImageDecoding", true), fixture);
             TestHeif(Path.GetDirectoryName(assembly.Location));
             TestCache(fixture);
@@ -78,6 +79,29 @@ class CoreSmoke
         File.WriteAllBytes(path, new byte[] { 1, 2, 3, 5 });
         Reject<InvalidDataException>(() => verify.Invoke(null, new[] { update, path }));
         Console.WriteLine("PASS update versions, metadata and installer digest.");
+    }
+
+    static void TestUpdateNotifications(Type notifications)
+    {
+        var due=notifications.GetMethod("IsCheckDue",StaticMethod);
+        var notify=notifications.GetMethod("ShouldNotify",StaticMethod);
+        var newer=notifications.GetMethod("NewerVersion",StaticMethod);
+        var today=new DateTime(2026,12,3,12,0,0,DateTimeKind.Utc);
+        Func<long,long,bool> isDue=(success,attempt) => (bool)due.Invoke(null,new object[] { today,success,attempt });
+        Require(isDue(0,0) && !isDue(today.AddDays(-7).AddTicks(1).Ticks,0) &&
+            isDue(today.AddDays(-7).Ticks,0), "The seven-day interval did not follow the last successful check.");
+        Require(!isDue(0,today.AddDays(-1).AddTicks(1).Ticks) && isDue(0,today.AddDays(-1).Ticks) &&
+            isDue(today.AddDays(2).Ticks,today.AddDays(2).Ticks),
+            "A failed check or a future timestamp blocked the next scheduled check.");
+        var release=new Version(0,1,50);
+        Func<string,bool> shouldNotify=previous => (bool)notify.Invoke(null,new object[] { release,previous });
+        Require(shouldNotify(null) && shouldNotify("0.1.49") && !shouldNotify("0.1.50") &&
+            !shouldNotify("0.1.51"), "A previously notified release could trigger another popup.");
+        string installed=typeof(Viewer).Assembly.GetName().Version.ToString(3);
+        Require(newer.Invoke(null,new object[] { installed })==null &&
+            (Version)newer.Invoke(null,new object[] { "99.1.0" })==new Version(99,1,0),
+            "The badge did not distinguish a newer release from the installed version.");
+        Console.WriteLine("PASS update schedule, daily retry, clock adjustment and one popup per version.");
     }
 
     static void TestSvg(Type decoding, string fixture)
