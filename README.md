@@ -65,7 +65,7 @@ Durante la sesión, cada foto recuerda su zoom y desplazamiento. Al volver a una
 
 La tira inferior muestra hasta 21 miniaturas alrededor de la foto actual, cargadas en segundo plano. Haz clic en una para abrirla; las flechas permiten seguir recorriendo toda la carpeta.
 
-En la barra inferior, **Actualizaciones** busca la última versión estable de Lorea en GitHub y muestra sus notas. Puedes seguir usando el visor mientras se descarga el instalador. Cuando termina la verificación SHA-256, el botón **Instalar** permite iniciarlo. Lorea se abre de nuevo si la instalación se completa.
+En la barra inferior, **Actualizaciones** busca la última versión estable de Lorea en GitHub y muestra sus notas. Puedes seguir usando el visor mientras se descarga el instalador. Cuando termina la verificación SHA-256, el botón **Instalar** permite iniciarlo. Para volver a abrir el visor, marca **Abrir Lorea** en la pantalla final y pulsa **Finalizar**.
 
 Lorea espera unos 20 segundos después de abrirse y consulta en segundo plano si han pasado al menos siete días desde la última comprobación exitosa. Si una consulta falla, puede volver a intentarlo al abrir el visor después de 24 horas. El aviso aparece una vez por versión y espera si hay una presentación en curso. Aunque elijas **No, gracias**, el botón **Actualizaciones** conserva el punto y el mensaje **Nueva versión disponible**. Puedes desactivar la búsqueda automática desde el gestor y seguir buscando manualmente.
 

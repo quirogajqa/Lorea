@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ; Copyright (c) 2026 Lorea contributors
-#define AppVersion "0.1.16"
+#define AppVersion "0.1.17"
 [Setup]
 AppId={{26C012DA-5431-49E7-9F30-C70390DFD7B1}
 AppName=Lorea
@@ -81,8 +81,7 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 #include "tmp\associations.iss"
 
 [Run]
-Filename: "{app}\Lorea.exe"; Flags: nowait runasoriginaluser; Check: StartedFromUpdater
-Filename: "{app}\Lorea.exe"; Description: "Abrir Lorea"; Flags: nowait postinstall skipifsilent unchecked; Check: IsRegularSetup
+Filename: "{app}\Lorea.exe"; Description: "Abrir Lorea"; Flags: nowait postinstall skipifsilent unchecked
 Filename: "ms-settings:defaultapps?registeredAppUser=Lorea"; Description: "Elegir Lorea como visor predeterminado en Windows"; Flags: shellexec postinstall skipifsilent; Check: IsRegularSetup
 
 [Code]

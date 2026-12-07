@@ -1,3 +1,7 @@
+# Lorea 0.1.17
+
+- La instalación y la actualización muestran **Abrir Lorea** en la pantalla final. El visor se abre al pulsar **Finalizar** si marcas esa opción.
+
 # Lorea 0.1.16
 
 - Lorea puede buscar actualizaciones en segundo plano unos 20 segundos después de abrirse. Espera siete días tras una consulta exitosa y 24 horas tras un fallo de conexión.
