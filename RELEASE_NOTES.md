@@ -1,3 +1,7 @@
+# Lorea 0.1.18
+
+- Lorea respeta la orientación EXIF de las imágenes JPEG y TIFF en el visor y en la tira de miniaturas.
+
 # Lorea 0.1.17
 
 - La instalación y la actualización muestran **Abrir Lorea** en la pantalla final. El visor se abre al pulsar **Finalizar** si marcas esa opción.

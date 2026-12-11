@@ -63,7 +63,7 @@ namespace Piccasa
         CancellationTokenSource detailLoad;
         readonly DispatcherTimer detailTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(200) };
         Dictionary<string,CachedPhoto> imageCache = new Dictionary<string,CachedPhoto>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string,BitmapImage> thumbnailCache = new Dictionary<string,BitmapImage>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string,BitmapSource> thumbnailCache = new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
         Point anchor;
         bool dragging;
         readonly bool windowed;
@@ -676,21 +676,59 @@ namespace Piccasa
             if(IsLoaded) { gifPlayer.Start(files[index]); PrefetchNeighbors(); QueueZoomDetail(); }
         }
 
-        static CachedPhoto ReadPhoto(string path,int desiredWidth,CancellationToken cancellation=default(CancellationToken))
+        static CachedPhoto ReadPhoto(string path,int desiredWidth,CancellationToken cancellation=default(CancellationToken),bool thumbnail=false)
         {
             long stamp=File.GetLastWriteTimeUtc(path).Ticks;
-            using(var stream=File.OpenRead(DecodePath(path,cancellation))) {
+            string decodedPath=DecodePath(path,cancellation,thumbnail);
+            using(var stream=File.OpenRead(decodedPath)) {
                 var decoder=BitmapDecoder.Create(stream,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None);
-                int width=decoder.Frames[0].PixelWidth,height=decoder.Frames[0].PixelHeight;
+                var frame=decoder.Frames[0];
+                Matrix orientation=decodedPath==path ? ReadOrientation(decoder,frame) : Matrix.Identity;
+                bool swapped=orientation.M11==0;
+                int width=swapped ? frame.PixelHeight : frame.PixelWidth;
+                int height=swapped ? frame.PixelWidth : frame.PixelHeight;
                 // Bound any one bitmap to 24 megapixels, including unusually tall images.
                 int bounded=(int)Math.Max(1,Math.Min(width,Math.Sqrt(24000000.0*width/height)));
                 stream.Position=0;
                 var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelWidth=Math.Max(1,Math.Min(bounded,desiredWidth));
+                int target=Math.Max(1,Math.Min(bounded,desiredWidth));
+                if(swapped) bitmap.DecodePixelHeight=target;
+                else bitmap.DecodePixelWidth=target;
                 bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();
+                BitmapSource oriented=bitmap;
+                if(!orientation.IsIdentity) {
+                    oriented=new TransformedBitmap(bitmap,new MatrixTransform(orientation));
+                    oriented.Freeze();
+                }
                 cancellation.ThrowIfCancellationRequested();
-                return new CachedPhoto { Bitmap=bitmap,Width=width,Stamp=stamp,Used=DateTime.UtcNow.Ticks };
+                return new CachedPhoto { Bitmap=oriented,Width=width,Stamp=stamp,Used=DateTime.UtcNow.Ticks };
             }
+        }
+
+        static Matrix ReadOrientation(BitmapDecoder decoder,BitmapFrame frame)
+        {
+            string query=decoder is JpegBitmapDecoder ? "/app1/ifd/{ushort=274}" :
+                decoder is TiffBitmapDecoder ? "/ifd/{ushort=274}" : null;
+            if(query==null) return Matrix.Identity;
+            try {
+                var metadata=frame.Metadata as BitmapMetadata;
+                if(metadata==null) return Matrix.Identity;
+                var value=metadata.GetQuery(query);
+                if(!(value is ushort)) return Matrix.Identity;
+                switch((ushort)value) {
+                    case 2: return new Matrix(-1,0,0,1,0,0);
+                    case 3: return new Matrix(-1,0,0,-1,0,0);
+                    case 4: return new Matrix(1,0,0,-1,0,0);
+                    case 5: return new Matrix(0,1,1,0,0,0);
+                    case 6: return new Matrix(0,1,-1,0,0,0);
+                    case 7: return new Matrix(0,-1,-1,0,0,0);
+                    case 8: return new Matrix(0,-1,1,0,0,0);
+                }
+            } catch(NotSupportedException) { }
+            catch(IOException) { }
+            catch(COMException) { }
+            catch(ArgumentException) { }
+            return Matrix.Identity;
         }
         void StorePhoto(string path,CachedPhoto cached)
         {
@@ -819,16 +857,11 @@ namespace Piccasa
                 }
                 for (int i=start;i<end;i++) {
                     string path=snapshot[i];
-                    BitmapImage bitmap;
+                    BitmapSource bitmap;
                     if (!thumbnailCache.TryGetValue(path,out bitmap)) {
                         bitmap=await Task.Run(() => {
                             try {
-                                var thumb=new BitmapImage();
-                                using(var stream=File.OpenRead(DecodePath(path,cancellation,true))) {
-                                    thumb.BeginInit(); thumb.CacheOption=BitmapCacheOption.OnLoad; thumb.DecodePixelWidth=100;
-                                    thumb.StreamSource=stream; thumb.EndInit(); thumb.Freeze();
-                                }
-                                return thumb;
+                                return ReadPhoto(path,100,cancellation,true).Bitmap;
                             } catch { return null; }
                         });
                         if (closed || generation!=thumbnailGeneration) return;
