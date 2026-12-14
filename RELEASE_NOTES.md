@@ -1,3 +1,7 @@
+# Lorea 0.1.19
+
+- Al hacer zoom con la rueda sobre una foto, el punto bajo el puntero se mantiene en su sitio, incluso si la foto está girada o desplazada.
+
 # Lorea 0.1.18
 
 - Lorea respeta la orientación EXIF de las imágenes JPEG y TIFF en el visor y en la tira de miniaturas.

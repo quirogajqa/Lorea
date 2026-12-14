@@ -62,6 +62,7 @@ class NavigationSmoke
                     throw new Exception("The newest navigation request did not win.");
 
                 await TestZoomAndDrag(viewer);
+                await TestPointerZoom(viewer);
                 await TestFolderOpening(viewer,photos);
                 var decode=typeof(Viewer).GetMethod("DecodePath",BindingFlags.NonPublic|BindingFlags.Static);
                 string path=await Task.Run(() => (string)decode.Invoke(null,new object[] { photos[0],CancellationToken.None,true }));
@@ -118,6 +119,35 @@ class NavigationSmoke
         photo.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,0) { RoutedEvent=Mouse.LostMouseCaptureEvent });
         if((bool)dragging.GetValue(viewer)) throw new Exception("Dragging stayed active after mouse capture was lost.");
         Console.WriteLine("PASS newest zoom detail, 1:1 pixel width and lost mouse capture.");
+    }
+
+    static async Task TestPointerZoom(Viewer viewer)
+    {
+        var type=typeof(Viewer);
+        var photo=(Image)type.GetField("photo",Instance).GetValue(viewer);
+        var offset=(TranslateTransform)type.GetField("offset",Instance).GetValue(viewer);
+        type.GetMethod("Reset",Instance).Invoke(viewer,null);
+        photo.LayoutTransform=new RotateTransform(90);
+        viewer.UpdateLayout();
+        await Task.Delay(80);
+        offset.X=31;
+        offset.Y=-19;
+        var zoom=type.GetMethod("Zoom",Instance);
+        var first=new Point(photo.ActualWidth*.4,photo.ActualHeight*.45);
+        var before=photo.TranslatePoint(first,viewer);
+        zoom.Invoke(viewer,new object[] { 1.2,first });
+        await Task.Delay(120);
+        if((photo.TranslatePoint(first,viewer)-before).Length>.5)
+            throw new Exception("The zoom moved the image point while animating: "+before+" -> "+photo.TranslatePoint(first,viewer)+"; "+photo.RenderTransform.Value+"; "+photo.ActualWidth+"x"+photo.ActualHeight);
+        var second=new Point(photo.ActualWidth*.55,photo.ActualHeight*.6);
+        before=photo.TranslatePoint(second,viewer);
+        zoom.Invoke(viewer,new object[] { 1.2,second });
+        await Task.Delay(380);
+        if((photo.TranslatePoint(second,viewer)-before).Length>.5)
+            throw new Exception("Changing the zoom pivot moved the image point.");
+        photo.LayoutTransform=Transform.Identity;
+        type.GetMethod("Reset",Instance).Invoke(viewer,null);
+        Console.WriteLine("PASS pointer zoom with panning, rotation and a second wheel step.");
     }
 
     static async Task TestFolderOpening(Viewer viewer,string[] photos)

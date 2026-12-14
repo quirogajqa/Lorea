@@ -167,11 +167,7 @@ namespace Piccasa
                 // Test the actual visible bitmap, including the current pan and zoom.
                 if (photo.Source != null && photo.ActualWidth > 0 && photo.ActualHeight > 0) {
                     Point point = e.GetPosition(photo);
-                    double fit = Math.Min(photo.ActualWidth / photo.Source.Width, photo.ActualHeight / photo.Source.Height);
-                    double width = photo.Source.Width * fit;
-                    double height = photo.Source.Height * fit;
-                    var bounds = new Rect((photo.ActualWidth-width)/2, (photo.ActualHeight-height)/2, width, height);
-                    if (bounds.Contains(point)) {
+                    if (IsOverPhoto(point)) {
                         if (e.ClickCount == 2) {
                             e.Handled = true;
                             if (windowed) SwitchViewerMode(false);
@@ -317,7 +313,10 @@ namespace Piccasa
             KeyDown += OnKey;
             photo.SizeChanged += delegate { if(pixelExact) ApplyOriginalSize(); };
             DpiChanged += delegate { Dispatcher.BeginInvoke(new Action(() => { if(pixelExact && !closed) ApplyOriginalSize(); })); };
-            MouseWheel += delegate(object s, MouseWheelEventArgs e) { Zoom(e.Delta > 0 ? 1.2 : 1/1.2); };
+            MouseWheel += delegate(object s, MouseWheelEventArgs e) {
+                Point point=e.GetPosition(photo);
+                Zoom(e.Delta>0 ? 1.2 : 1/1.2,IsOverPhoto(point) ? (Point?)point : null);
+            };
             photo.MouseMove += delegate(object s, MouseEventArgs e) {
                 if (!dragging) return;
                 var next = e.GetPosition(this);
@@ -1033,6 +1032,7 @@ namespace Piccasa
             pixelExact=false;
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+            scale.CenterX=scale.CenterY=0;
             zoomTarget=1; scale.ScaleX=scale.ScaleY=1; offset.X=offset.Y=0;
             HideZoomBadge();
         }
@@ -1050,7 +1050,9 @@ namespace Piccasa
             if (photo.Source==null || files.Length==0) return;
             var rotation=photo.LayoutTransform as RotateTransform;
             photoViews[files[index]]=new PhotoView {
-                Zoom=zoomTarget, X=offset.X/Math.Max(1,photo.ActualWidth), Y=offset.Y/Math.Max(1,photo.ActualHeight),
+                Zoom=zoomTarget,
+                X=(offset.X+(1-zoomTarget)*scale.CenterX)/Math.Max(1,photo.ActualWidth),
+                Y=(offset.Y+(1-zoomTarget)*scale.CenterY)/Math.Max(1,photo.ActualHeight),
                 Angle=rotation==null ? 0 : rotation.Angle, PixelExact=pixelExact
             };
         }
@@ -1069,11 +1071,32 @@ namespace Piccasa
             pixelExact=saved.PixelExact;
             ApplyOriginalSize();
         }
-        void Zoom(double factor) {
+        bool IsOverPhoto(Point point)
+        {
+            if(photo.Source==null || photo.ActualWidth<=0 || photo.ActualHeight<=0) return false;
+            double fit=Math.Min(photo.ActualWidth/photo.Source.Width,photo.ActualHeight/photo.Source.Height);
+            double width=photo.Source.Width*fit, height=photo.Source.Height*fit;
+            return new Rect((photo.ActualWidth-width)/2,(photo.ActualHeight-height)/2,width,height).Contains(point);
+        }
+
+        void Zoom(double factor, Point? focus=null) {
             pixelExact=false;
             QueueZoomDetail();
             zoomTarget=Math.Max(.1,Math.Min(20,zoomTarget*factor));
             double current=scale.ScaleX;
+            Vector pivot=new Vector();
+            if(focus.HasValue) {
+                Point visual=VisualTreeHelper.GetTransform(photo).Transform(focus.Value);
+                // The visual transform includes layout rotation, origin, scale and pan.
+                pivot=new Vector(
+                    (visual.X-photo.RenderSize.Width/2-offset.X-(1-current)*scale.CenterX)/current,
+                    (visual.Y-photo.RenderSize.Height/2-offset.Y-(1-scale.ScaleY)*scale.CenterY)/scale.ScaleY);
+            }
+            // Move the pivot without changing the current frame, even mid-animation.
+            offset.X+=(1-current)*(scale.CenterX-pivot.X);
+            offset.Y+=(1-scale.ScaleY)*(scale.CenterY-pivot.Y);
+            scale.CenterX=pivot.X;
+            scale.CenterY=pivot.Y;
             var animation=new DoubleAnimation(current,zoomTarget,TimeSpan.FromMilliseconds(320)) {
                 EasingFunction=new QuadraticEase { EasingMode=EasingMode.EaseOut }
             };
